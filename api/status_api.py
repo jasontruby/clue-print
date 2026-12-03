@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Read-only status API for the Bambu farm dashboard."""
+
+import json
+import logging
+import os
+import ssl
+from threading import RLock, Thread
+from datetime import datetime, timedelta, timezone
+
+import paho.mqtt.client as mqtt
+from flask import Flask, jsonify
+
+from app.log_sanitizer import install_log_redaction
+from app.mqtt_pushall import request_p1s_full_status
+from app.status_serializer import sanitize_printer_status
+
+app = Flask(__name__)
+logger = logging.getLogger("flask.app")
+
+CONFIG_FILE = "/app/config/printers.json"
+printer_configs = []
+printer_status = {}
+mqtt_clients = {}
+status_lock = RLock()
+
+
+def load_config():
+    """Load and validate the required host-mounted printer configuration."""
+    with open(CONFIG_FILE, encoding="utf-8") as config_file:
+        data = json.load(config_file)
+
+    printers = data.get("printers") if isinstance(data, dict) else data
+    max_printers = int(os.environ.get("MAX_PRINTERS", "32"))
+    if not isinstance(printers, list) or len(printers) > max_printers:
+        raise ValueError("Printer configuration is invalid or exceeds MAX_PRINTERS")
+
+    normalized = []
+    seen_ids = set()
+    required_fields = ("name", "model", "ip", "access_code")
+    for index, printer in enumerate(printers, start=1):
+        if not isinstance(printer, dict) or any(
+            not isinstance(printer.get(field), str) or not printer[field].strip()
+            for field in required_fields
+        ):
+            raise ValueError("Printer configuration contains an invalid entry")
+        serial = printer.get("serial", "")
+        if serial is not None and not isinstance(serial, str):
+            raise ValueError("Printer configuration contains an invalid serial")
+
+        printer_id = printer.get("id", index)
+        if isinstance(printer_id, bool):
+            raise ValueError("Printer configuration contains an invalid id")
+        try:
+            printer_id = int(printer_id)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Printer configuration contains an invalid id") from error
+        if printer_id in seen_ids:
+            raise ValueError("Printer configuration contains duplicate ids")
+        seen_ids.add(printer_id)
+
+        normalized.append({**printer, "id": printer_id})
+
+    return normalized
+
+
+def parse_bambu_status(payload):
+    """Convert a Bambu MQTT report into the telemetry used by the dashboard."""
+    try:
+        data = json.loads(payload)
+        print_data = data.get("print", {})
+        if not isinstance(print_data, dict):
+            return None
+
+        state = str(print_data.get("gcode_state", "unknown"))
+        status = {
+            "connected": True,
+            "printing": state.upper() in ("RUNNING", "PAUSE"),
+            "bed_temp": print_data.get("bed_temper", 0),
+            "bed_target": print_data.get("bed_target_temper", 0),
+            "nozzle_temp": print_data.get("nozzle_temper", 0),
+            "nozzle_target": print_data.get("nozzle_target_temper", 0),
+            "print_progress": print_data.get("mc_percent", 0),
+            "print_time_remaining": print_data.get("mc_remaining_time", 0),
+            "print_file": print_data.get("gcode_file", ""),
+            "print_status": state,
+            "ams": [],
+        }
+
+        ams_data = print_data.get("ams", {})
+        if isinstance(ams_data, dict):
+            for unit in ams_data.get("ams", []):
+                if not isinstance(unit, dict):
+                    continue
+                for tray in unit.get("tray", []):
+                    if not isinstance(tray, dict):
+                        continue
+                    color = tray.get("tray_color", "CCCCCC")
+                    if isinstance(color, str):
+                        color = color[:6].upper()
+                    else:
+                        color = "CCCCCC"
+                    material = tray.get("tray_type", "")
+                    status["ams"].append({
+                        "id": str(tray.get("id", "")),
+                        "color": color,
+                        "type": material,
+                        "name": tray.get("tray_sub_brands", ""),
+                        "empty": not bool(material),
+                    })
+        return status
+    except (TypeError, ValueError, AttributeError):
+        logger.warning("Discarded an invalid printer status message")
+        return None
+
+
+def on_connect(client, userdata, flags, result_code):
+    printer_id = userdata["printer_id"]
+    if result_code != 0:
+        logger.warning("MQTT connection failed for printer %s", printer_id)
+        with status_lock:
+            printer_status[printer_id]["connected"] = False
+        return
+
+    client.subscribe(f"device/{userdata['serial']}/report")
+    with status_lock:
+        printer_status[printer_id]["connected"] = True
+
+    try:
+        request_p1s_full_status(client, userdata["serial"], userdata["model"])
+    except (OSError, ValueError, RuntimeError) as error:
+        logger.warning(
+            "Initial status request failed for printer %s (%s)",
+            printer_id,
+            type(error).__name__,
+        )
+
+
+def on_message(client, userdata, message):
+    printer_id = userdata["printer_id"]
+    status = parse_bambu_status(message.payload)
+    if status is None:
+        return
+
+    with status_lock:
+        current = printer_status[printer_id]
+        current.update({
+            "connected": True,
+            "bed_temp": status["bed_temp"],
+            "bed_target": status["bed_target"],
+            "nozzle_temp": status["nozzle_temp"],
+            "nozzle_target": status["nozzle_target"],
+            "last_updated": datetime.now(timezone.utc),
+        })
+
+        new_state = status["print_status"].upper()
+        if status["print_file"] or new_state in ("IDLE", "FINISH", "FAILED"):
+            current.update({
+                "print_progress": status["print_progress"],
+                "print_time_remaining": status["print_time_remaining"],
+                "print_file": status["print_file"],
+                "print_status": status["print_status"],
+            })
+        if status["ams"]:
+            current["ams"] = status["ams"]
+
+
+def on_disconnect(client, userdata, result_code):
+    printer_id = userdata["printer_id"]
+    with status_lock:
+        if printer_id in printer_status:
+            printer_status[printer_id]["connected"] = False
+
+
+def connect_printer_mqtt(printer):
+    printer_id = printer["id"]
+    with status_lock:
+        printer_status[printer_id] = {
+            "connected": False,
+            "print_status": "offline",
+            "print_file": "",
+            "print_progress": 0,
+            "print_time_remaining": 0,
+            "bed_temp": 0,
+            "bed_target": 0,
+            "nozzle_temp": 0,
+            "nozzle_target": 0,
+            "ams": [],
+            "last_updated": None,
+        }
+
+    serial = printer.get("serial") or ""
+    if not isinstance(serial, str):
+        serial = ""
+    serial = serial.strip()
+    if not serial:
+        logger.warning("Skipping MQTT connection for printer %s without a serial", printer_id)
+        return
+
+    try:
+        client = mqtt.Client(userdata={
+            "printer_id": printer_id,
+            "serial": serial,
+            "model": printer["model"],
+        })
+        client.username_pw_set(username="bblp", password=printer["access_code"])
+        client.tls_set(cert_reqs=ssl.CERT_NONE)
+        client.tls_insecure_set(True)
+        client.on_connect = on_connect
+        client.on_message = on_message
+        client.on_disconnect = on_disconnect
+        client.reconnect_delay_set(min_delay=1, max_delay=60)
+        client.connect_async(printer["ip"], 8883, 60)
+        client.loop_start()
+        mqtt_clients[printer_id] = client
+    except (OSError, ValueError, RuntimeError) as error:
+        logger.warning(
+            "Unable to connect to printer %s (%s)",
+            printer_id,
+            type(error).__name__,
+        )
+
+
+def initialize_status_api():
+    global printer_configs
+    printer_configs = load_config()
+    install_log_redaction(printer_configs)
+
+
+def connect_configured_printers():
+    for printer in printer_configs:
+        connect_printer_mqtt(printer)
+
+
+def _dashboard_status(printer):
+    printer_id = printer["id"]
+    with status_lock:
+        telemetry = dict(printer_status.get(printer_id, {}))
+
+    online = telemetry.get("connected", False)
+    raw_state = str(telemetry.get("print_status", "offline")).upper()
+    state = {
+        "RUNNING": "printing",
+        "PAUSE": "paused",
+        "FINISH": "finished",
+        "FAILED": "error",
+        "IDLE": "idle",
+    }.get(raw_state, "offline" if not online else "idle")
+    remaining = telemetry.get("print_time_remaining", 0)
+    try:
+        remaining = max(0, int(remaining))
+    except (TypeError, ValueError):
+        remaining = 0
+
+    last_updated = telemetry.get("last_updated")
+    eta = None
+    if last_updated and remaining:
+        eta = (last_updated + timedelta(minutes=remaining)).isoformat()
+
+    raw = {
+        "id": printer_id,
+        "name": printer["name"],
+        "model": printer["model"],
+        "online": online,
+        "state": state,
+        "job_name": telemetry.get("print_file", ""),
+        "progress_pct": telemetry.get("print_progress", 0),
+        "remaining_mins": remaining,
+        "eta": eta,
+        "nozzle_temp": telemetry.get("nozzle_temp", 0),
+        "nozzle_target": telemetry.get("nozzle_target", 0),
+        "bed_temp": telemetry.get("bed_temp", 0),
+        "bed_target": telemetry.get("bed_target", 0),
+        "ams_slots": telemetry.get("ams", []),
+        "alerts": [],
+        "last_updated": last_updated.isoformat() if last_updated else None,
+    }
+    return sanitize_printer_status(
+        raw, secrets=(printer.get("access_code", ""), printer.get("serial", ""))
+    )
+
+
+@app.get("/api/status/printers")
+def get_all_status():
+    return jsonify([_dashboard_status(printer) for printer in printer_configs])
+
+
+@app.get("/api/status/printers/<int:printer_id>")
+def get_printer_status(printer_id):
+    for printer in printer_configs:
+        if printer["id"] == printer_id:
+            return jsonify(_dashboard_status(printer))
+    return jsonify({"error": "Printer not found"}), 404
+
+
+def main():
+    initialize_status_api()
+    Thread(
+        target=connect_configured_printers,
+        name="mqtt-connect",
+        daemon=True,
+    ).start()
+    app.run(host="0.0.0.0", port=5001, debug=False, threaded=True)
+
+
+if __name__ == "__main__":
+    main()

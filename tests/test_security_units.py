@@ -42,7 +42,8 @@ def test_log_filter_redacts_secrets_rtsp_and_mqtt_topics():
 
     assert "CANARY_CODE_99" not in record.msg
     assert "CANARY_SERIAL_88" not in record.msg
-    assert "rtspx://[REDACTED]@" in record.msg
+    assert "[REDACTED_STREAM]" in record.msg
+    assert "rtspx://" not in record.msg
     assert "device/[REDACTED]/report" in record.msg
 
 
@@ -65,3 +66,20 @@ def test_status_serializer_drops_all_sensitive_fields():
     assert "access_code" not in safe
     assert "serial" not in safe
     assert "rtsp_url" not in safe
+
+
+def test_status_serializer_redacts_secrets_from_public_text_fields():
+    safe = sanitize_printer_status(
+        {
+            "name": "Printer CANARY_CODE",
+            "job_name": "rtspx://bblp:CANARY_CODE@192.168.6.10:322/live",
+            "ams_slots": [{"name": "PLA CANARY_CODE"}],
+        },
+        secrets=("CANARY_CODE", "CANARY_SERIAL"),
+    )
+
+    assert "CANARY_CODE" not in str(safe)
+    assert "CANARY_SERIAL" not in str(safe)
+    assert safe["name"] == "Printer [REDACTED]"
+    assert safe["job_name"] == "[REDACTED_STREAM]"
+    assert safe["ams_slots"] == [{"name": "PLA [REDACTED]"}]

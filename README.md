@@ -1,6 +1,6 @@
-# EPD 3D Print Farm Dashboard — Stage 1 Hardened Starter Overlay
+# EPD 3D Print Farm Dashboard — Stage 1 Hardened Fork
 
-Repo-ready starter overlay for the private fork of `neospektra/bambu-farm-monitor` (pinned to v3.4.0, commit `255880c`).
+Hardened application integration for `neospektra/bambu-farm-monitor` v3.4.0, pinned to commit `255880ca6a4574886d689565b074a8ebaee54b92`.
 
 Designed for the EPD print farm's **29 Bambu Lab printers** (10 P1S, 8 X1E, 2 H2D, 3 H2C, 6 X2D; *Freddie Printz Jr.* excluded) running read-only on a dedicated Beelink mini PC (Windows + Docker Desktop WSL 2).
 
@@ -16,8 +16,14 @@ epd-farm-monitor/
 │   ├── log_sanitizer.py           # SEC-02 global log redaction filter
 │   ├── mqtt_pushall.py            # SEC-01 isolated P1S pushall helper (approved by Anthony)
 │   └── status_serializer.py       # SEC-02 strict allowlist serializer for /api/status/*
+├── api/
+│   └── status_api.py              # Read-only MQTT status collector and sanitized API
 ├── config/
 │   └── printers.example.json      # Dummy canary config (NEVER commit config/printers.json)
+├── www/
+│   ├── app.js                     # Read-only status dashboard
+│   ├── index.html
+│   └── style.css
 ├── docs/
 │   ├── SPEC.md                    # Stage 1 specification
 │   ├── TASKS.md                   # Phase 0–3 task breakdown
@@ -35,26 +41,24 @@ epd-farm-monitor/
 │   └── test_ui_kiosk.py           # Playwright 1080p shop TV E2E smoke test
 ├── .gitignore
 ├── CONSTRAINTS.md                 # Binding security & operational contract
+├── Dockerfile                     # Pinned upstream go2rtc runtime and status API
 ├── docker-compose.yml             # Hardened compose (MAX_PRINTERS=32, no port 1984, ro config)
 ├── nginx.conf                     # Hardened reverse proxy blocking all config/mutation/go2rtc APIs
+├── supervisord.conf               # nginx, status API, and loopback-only go2rtc
 └── pytest.ini
 ```
 
 ## Quick Start (Local Development & Verification)
 
-1. **Apply overlay onto upstream v3.4.0 (`255880c`):**
-   ```bash
-   bash scripts/init_upstream_overlay.sh
-   ```
-2. **Run Gate 1 (Static Security Constraints):**
+1. **Run Gate 1 (Static Security Constraints):**
    ```bash
    python3 scripts/check_readonly_mqtt.py
    ```
-3. **Run Gate 2 (Unit & 29-Printer Integration Tests):**
+2. **Run Gate 2 (Unit & 29-Printer Integration Tests):**
    ```bash
    pytest tests/ -m "not e2e" -v
    ```
-4. **Run Gate 3 (Container Runtime Audit & 1080p Kiosk E2E with Dummy Config):**
+3. **For local container verification, prepare a local-only dummy config and run Gate 3 (runtime audit and 1080p kiosk E2E):**
    ```bash
    cp config/printers.example.json config/printers.json
    docker compose up -d --build

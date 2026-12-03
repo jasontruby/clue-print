@@ -32,7 +32,10 @@ jobs:
 
       - name: SEC-03 - Confirm interactive installer and setup pages are absent
         run: |
-          for forbidden in scripts/install-windows.ps1 web/settings.html web/setup.html; do
+          for forbidden in \
+            scripts/install-windows.ps1 \
+            web/settings.html web/setup.html \
+            www/settings.html www/setup.html; do
             if [ -f "$forbidden" ]; then
               echo "FAIL (SEC-03): Forbidden file exists: $forbidden"
               exit 1
@@ -45,6 +48,14 @@ jobs:
             echo "FAIL (SEC-04): Host port 1984 is exposed in docker-compose.yml"
             exit 1
           fi
+          if grep -q '^\[program:config-api\]' supervisord.conf; then
+            echo "FAIL (SEC-03): config-api is enabled in supervisord.conf"
+            exit 1
+          fi
+          grep -q '127.0.0.1:1984' go2rtc.yaml || {
+            echo "FAIL (SEC-04): go2rtc API must bind to container loopback"
+            exit 1
+          }
           grep -q 'MAX_PRINTERS=32' docker-compose.yml || {
             echo "FAIL (OPS-01): MAX_PRINTERS=32 missing from docker-compose.yml"
             exit 1
@@ -62,7 +73,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install test dependencies
-        run: pip install pytest
+        run: pip install pytest -r api/requirements.txt
 
       - name: Run unit and integration suite
         run: pytest tests/ -m "not e2e" -v
@@ -87,10 +98,17 @@ jobs:
         run: |
           cp config/printers.example.json config/printers.json
           docker compose up -d --build
-          for i in $(seq 1 15); do
-            curl -sf http://127.0.0.1:8080/ >/dev/null && break
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8080/ >/dev/null && \
+              curl -sf http://127.0.0.1:8080/api/status/printers >/dev/null; then
+              break
+            fi
             sleep 2
           done
+          if ! curl -sf http://127.0.0.1:8080/api/status/printers >/dev/null; then
+            docker compose exec -T bambu-farm-monitor supervisorctl status || true
+            exit 1
+          fi
 
       - name: Run runtime security & leak audit (SEC-02, SEC-03, SEC-04)
         run: python3 scripts/security_audit.py
