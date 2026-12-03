@@ -1,0 +1,335 @@
+EPD 3D PRINT FARM DASHBOARD
+WINDOWS INSTALLATION AND OPERATOR MANUAL
+============================================================
+
+Purpose
+-------
+
+This manual explains how to set up and run the read-only printer
+status dashboard on the dedicated Beelink Windows computer. It is
+written for someone comfortable with ordinary Windows tasks such
+as opening PowerShell, editing a file in Notepad, and opening a
+web page.
+
+The dashboard displays printer status. It is not a printer-control
+tool. Do not use it to change printer settings, start jobs, or send
+commands to printers.
+
+1. WHAT YOU NEED BEFORE STARTING
+-------------------------------
+
+Ask the system administrator to confirm these items before you
+begin:
+
+  - You are signed in to the Beelink using the dedicated Windows
+    account named epd-dashboard.
+  - Git for Windows and Docker Desktop are installed.
+  - Docker Desktop is running and configured to use its WSL 2
+    engine. The Beelink is configured to start Docker Desktop
+    after a reboot and is prevented from sleeping.
+  - Your GitHub account is allowed to read jasontruby/clue-print.
+  - The Beelink has a reserved address on the local network.
+  - The network administrator has allowed the Beelink to reach
+    printers on the required printer networks over TCP port 8883.
+    TCP port 990 must remain closed.
+  - You can obtain printer names, models, LAN IP addresses, serial
+    numbers, and access codes from the approved, restricted
+    inventory source. Do not use information copied into chat,
+    email, or an unrestricted document.
+
+The web dashboard uses port 8080. It is for the trusted local
+network only. Do not expose it to the public internet.
+
+2. OPEN AND CHECK POWERSHELL
+----------------------------
+
+Sign in to Windows as epd-dashboard. Open the Start menu, type
+"PowerShell", and open Windows PowerShell.
+
+Check that the required programs are available by entering:
+
+  git --version
+  docker --version
+  docker compose version
+  wsl --status
+  docker info
+
+Each command should finish without an error. Docker Desktop must be
+open and running for "docker info" to work. If a program is missing
+or a command reports an error, stop and ask the administrator for
+help. Do not install software or change Windows security settings
+unless authorized.
+
+3. GET THE PROJECT FILES
+------------------------
+
+The standard installation folder is C:\epd-farm-monitor. If that
+folder does not already contain the project, clone it once:
+
+  Set-Location C:\
+  git clone https://github.com/jasontruby/clue-print.git C:\epd-farm-monitor
+
+If GitHub asks you to sign in, use the approved Git Credential
+Manager sign-in. Never put a password or access token in a command.
+If the folder already contains the project, do not clone it again.
+
+Move into the project folder:
+
+  Set-Location C:\epd-farm-monitor
+
+This manual uses the repository's current Docker Compose settings.
+They build the image on the Beelink from the project files. The
+optional private registry image shown as a comment in
+docker-compose.yml is not enabled by default.
+
+4. CREATE THE PRINTER CONFIGURATION FILE
+----------------------------------------
+
+The real printer information must stay in a private file on the
+Beelink. The file path is:
+
+  C:\epd-farm-monitor\config\printers.json
+
+It is not built into the Docker image. Docker Compose passes this
+host file into the container as /app/config/printers.json, and the
+container receives it as read-only. In docker-compose.yml the mount
+is written:
+
+  ./config/printers.json:/app/config/printers.json:ro
+
+The path before the colon is the file on the Beelink, relative to
+docker-compose.yml. The path after the colon is where the program
+reads the file inside the container. "ro" means read-only.
+
+Create your private copy of the example and open it in Notepad:
+
+  Set-Location C:\epd-farm-monitor
+  Copy-Item .\config\printers.example.json .\config\printers.json
+  notepad .\config\printers.json
+
+Only run Copy-Item the first time. It copies dummy data into the
+new private file. Running it again will replace your real entries
+with dummy entries.
+
+The example has 29 printer records. For this intended fleet, fill
+in the 29 printers from the approved inventory and exclude Freddie
+Printz Jr. Do not edit printers.example.json. Edit only
+printers.json.
+
+Each record has this shape. This example line is copied from the
+canary file and contains dummy values:
+
+  {"id": 1, "name": "Mock-P1S-01", "model": "P1S", "ip": "192.0.2.101", "serial": "DUMMY_SER_000001", "access_code": "DUMMY001"}
+
+Replace the values as follows:
+
+  id           A unique number for this entry. Use 1 through 29,
+               one different number per printer. Do not put quotes
+               around the number.
+  name         A short name that helps identify the printer.
+  model        The printer model, such as P1S or X1E.
+  ip           The printer's actual LAN IP address. Do not use the
+               example address.
+  serial       The printer's exact serial number.
+  access_code  The access code for that printer.
+
+Keep the field names, double quotes, braces, and colons. Replace
+the value after each colon, not the field name. Names, models, IP
+addresses, serials, and access codes are text, so keep them inside
+double quotes. Only id is a number.
+
+The file is a JSON list. It must start with an opening square
+bracket [ and end with a closing square bracket ]. Keep one printer
+record inside braces { } for each printer. Put a comma between
+records, but not after the last record. Do not add comments or
+Markdown code fences to the file. They make it invalid JSON.
+
+All values beginning with Mock-, 192.0.2., DUMMY_SER_, or DUMMY in
+the example are placeholders. They will not connect to real
+printers. Replace every placeholder before starting the dashboard.
+Save the file in Notepad and close Notepad when finished.
+
+5. CHECK THE FILE AND PROTECT IT
+--------------------------------
+
+In the same PowerShell window, check that the file is valid JSON:
+
+  Get-Content .\config\printers.json -Raw | ConvertFrom-Json | Out-Null
+  if ($?) { Write-Host "JSON syntax is valid." }
+
+If PowerShell reports an error, the file has a typing or
+punctuation problem. Open it again with:
+
+  notepad .\config\printers.json
+
+Correct the problem, save the file, close Notepad, and repeat the
+JSON check. Do not continue until the check finishes without an
+error. This check verifies JSON formatting; it does not verify that
+the printer details are correct.
+
+Restrict access to the private file:
+
+  .\scripts\lock_config_acl.ps1 -ConfigPath "C:\epd-farm-monitor\config\printers.json"
+
+The script is intended for the dedicated epd-dashboard account.
+If it reports an error, stop and ask the administrator for help.
+Do not weaken the file permissions to get past the error.
+
+The real config file is excluded by Git, but that is not a
+replacement for keeping it private. Do not commit, email, chat,
+or upload real printer serials or access codes.
+
+6. BUILD AND START THE DASHBOARD
+--------------------------------
+
+Make sure PowerShell is in the project folder:
+
+  Set-Location C:\epd-farm-monitor
+
+Build the Docker image and start the dashboard:
+
+  docker compose up -d --build
+
+The first build may take several minutes and needs an internet
+connection to download software components. Wait for the command
+to finish. This command also rebuilds the image whenever you change
+the application files or Dockerfile. Use it again after updating
+the project if you want the running container to use those changes.
+Then check the container:
+
+  docker compose ps
+
+The bambu-farm-monitor service should show as running. If it is
+not running, see the Troubleshooting section.
+
+Changing only printers.json does not require rebuilding the image.
+Use the restart steps in section 8 after a config-only change.
+Do not use "docker compose down -v" to rebuild; the "-v" option
+deletes Docker volumes and is not needed for this project.
+
+7. OPEN AND VERIFY THE DASHBOARD
+--------------------------------
+
+On the Beelink, open the dashboard in your web browser:
+
+  http://localhost:8080
+
+Or open it from another computer on the trusted local network by
+replacing <beelink-ip> with the Beelink's reserved network address:
+
+  http://<beelink-ip>:8080
+
+The status page should display a card for each configured printer.
+An offline card can mean the printer is powered off, unreachable,
+or has incorrect network/config information.
+
+From PowerShell on the Beelink, check that the dashboard port is
+responding:
+
+  Test-NetConnection 127.0.0.1 -Port 8080
+
+The result should show TcpTestSucceeded as True. You can also view
+the sanitized status response in a browser:
+
+  http://localhost:8080/api/status/printers
+
+From another computer on the trusted LAN, verify that the
+unpublished go2rtc port is not reachable. Replace <beelink-ip> with
+the Beelink address:
+
+  Test-NetConnection <beelink-ip> -Port 1984
+
+TcpTestSucceeded should be False. Port 1984 must not be opened or
+published. Keep TCP port 990 closed as well.
+
+The dashboard is read-only. Do not try to enable settings pages,
+configuration APIs, camera streams, or printer-control features.
+
+8. CHANGE PRINTER DETAILS LATER
+-------------------------------
+
+When a printer's details change, edit the existing private file.
+Do not copy the example over it:
+
+  Set-Location C:\epd-farm-monitor
+  notepad .\config\printers.json
+
+Make the change, save the file, and close Notepad. Run the JSON
+check again:
+
+  Get-Content .\config\printers.json -Raw | ConvertFrom-Json | Out-Null
+  if ($?) { Write-Host "JSON syntax is valid." }
+
+If the check reports an error, correct the file before continuing.
+Then reapply the file permissions and restart the service:
+
+  .\scripts\lock_config_acl.ps1 -ConfigPath "C:\epd-farm-monitor\config\printers.json"
+  docker compose restart bambu-farm-monitor
+  docker compose ps
+
+The container reads the config when it starts. Restarting makes it
+load the updated host file. Editing the host file does not rebuild
+or change the Docker image.
+
+9. STOP, RESTART, AND TROUBLESHOOT
+----------------------------------
+
+To stop the dashboard without deleting its configuration:
+
+  Set-Location C:\epd-farm-monitor
+  docker compose down
+
+To start it again later:
+
+  Set-Location C:\epd-farm-monitor
+  docker compose up -d
+
+To restart a running service:
+
+  docker compose restart bambu-farm-monitor
+
+To see whether the container is running:
+
+  docker compose ps
+
+To read recent service messages:
+
+  docker compose logs --tail=100 bambu-farm-monitor
+
+Keep logs private. Do not copy them into chat or email, even though
+the application is designed to redact sensitive values.
+
+If the page does not load:
+
+  1. Confirm Docker Desktop is open and running.
+  2. Run "docker compose ps" from C:\epd-farm-monitor.
+  3. If the service is stopped, check the recent logs above.
+  4. Check that the host port test for 8080 succeeds.
+  5. Ask the network administrator to confirm the Beelink firewall
+     permits port 8080 only on the trusted local network.
+
+If printer cards are offline:
+
+  1. Check that each printer is powered on and connected to its LAN.
+  2. Check that its IP, serial, model, and access code in
+     printers.json match the approved inventory.
+  3. Check network access to the printer using:
+
+       Test-NetConnection <printer-ip> -Port 8883
+
+     Replace <printer-ip> with the printer's actual LAN address.
+     The test should succeed. Ask the network administrator if it
+     does not.
+  4. After correcting the config, validate it, reapply the ACL, and
+     restart the service as described above.
+
+Never open TCP port 990. Never publish port 1984. Do not expose the
+dashboard to the public internet or put real printer details in
+source control.
+
+10. PROJECT CREDIT
+------------------
+
+This is a hardened fork of neospektra's Bambu Farm Monitor. The
+project also credits Anthony Buonfiglio, Lydia Tuttle, Grok bot,
+and Gemini 4 Neon. The full attribution is in README.md.
