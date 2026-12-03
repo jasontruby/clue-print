@@ -1,6 +1,7 @@
 import json
 from unittest.mock import MagicMock
 
+from app.history_store import HistoryStore
 from api import status_api
 
 
@@ -57,8 +58,159 @@ def test_status_api_has_no_raw_or_mutation_routes():
     assert client.post("/api/status/mqtt-test/1").status_code == 404
 
 
+def test_history_routes_require_storage_and_validate_filters(monkeypatch):
+    class UnavailableHistory:
+        healthy = False
+
+        def health(self):
+            return {"available": False, "queued": 0}
+
+    monkeypatch.setattr(status_api, "history_store", UnavailableHistory())
+    client = status_api.app.test_client()
+
+    assert client.get("/api/status/history/health").status_code == 503
+    assert client.get("/api/status/history/runs").status_code == 503
+
+    class AvailableHistory:
+        healthy = True
+
+        def list_runs(self, **filters):
+            return {"items": [], "total": 0}
+
+        def list_events(self, **filters):
+            return {"items": [], "total": 0}
+
+    monkeypatch.setattr(status_api, "history_store", AvailableHistory())
+    monkeypatch.setattr(
+        status_api,
+        "printer_configs",
+        [{"id": 1, "name": "Canary", "model": "P1S"}],
+    )
+    assert client.get("/api/status/history/runs?printer_id=0").status_code == 400
+    assert client.get("/api/status/history/runs?page_size=1000").status_code == 400
+    assert client.get("/api/status/history/events?type=publish").status_code == 400
+    assert client.get("/api/status/history/runs?printer_id=2").status_code == 200
+
+
+def test_history_capture_uses_sanitized_dashboard_allowlist(monkeypatch):
+    captured = []
+
+    class FakeHistory:
+        def submit(self, snapshot):
+            captured.append(snapshot)
+            return True
+
+    monkeypatch.setattr(
+        status_api,
+        "printer_configs",
+        [{
+            "id": 1,
+            "name": "Printer SERIAL_123",
+            "model": "P1S",
+            "access_code": "CODE_123",
+            "serial": "SERIAL_123",
+            "ip": "192.168.1.10",
+        }],
+    )
+    monkeypatch.setattr(
+        status_api,
+        "printer_status",
+        {
+            1: {
+                "connected": True,
+                "print_status": "RUNNING",
+                "print_file": "job-CODE_123",
+                "print_progress": 40,
+                "print_time_remaining": 30,
+                "nozzle_temp": 210,
+                "bed_temp": 60,
+                "ams": [{"name": "PLA SERIAL_123"}],
+                "last_updated": None,
+                "serial": "SERIAL_123",
+                "ip": "192.168.1.10",
+            }
+        },
+    )
+    monkeypatch.setattr(status_api, "history_store", FakeHistory())
+
+    status_api.record_history(1)
+
+    assert len(captured) == 1
+    serialized = json.dumps(captured[0])
+    assert "SERIAL_123" not in serialized
+    assert "CODE_123" not in serialized
+    assert "192.168.1.10" not in serialized
+
+
+def test_history_endpoints_return_persisted_sanitized_records(monkeypatch, tmp_path):
+    history = HistoryStore(tmp_path / "history.sqlite3")
+    assert history.start()
+    monkeypatch.setattr(status_api, "history_store", history)
+    monkeypatch.setattr(
+        status_api,
+        "printer_configs",
+        [{
+            "id": 1,
+            "name": "Printer SERIAL_123",
+            "model": "P1S",
+            "access_code": "CODE_123",
+            "serial": "SERIAL_123",
+        }],
+    )
+    monkeypatch.setattr(
+        status_api,
+        "printer_status",
+        {
+            1: {
+                "connected": True,
+                "print_status": "RUNNING",
+                "print_file": "job-CODE_123",
+                "print_progress": 40,
+                "print_time_remaining": 30,
+                "nozzle_temp": 210,
+                "bed_temp": 60,
+                "ams": [],
+                "last_updated": None,
+            }
+        },
+    )
+    try:
+        status_api.record_history(1)
+        history._queue.join()
+        client = status_api.app.test_client()
+        runs_response = client.get("/api/status/history/runs?q=job")
+        events_response = client.get("/api/status/history/events")
+
+        assert runs_response.status_code == 200
+        assert events_response.status_code == 200
+        run = runs_response.get_json()["items"][0]
+        assert run["outcome"] == "in_progress"
+        assert "[REDACTED]" in run["job_name"]
+        assert events_response.get_json()["items"][0]["event_type"] == "print_started"
+        samples_response = client.get(
+            f"/api/status/history/runs/{run['id']}/samples"
+        )
+        assert samples_response.status_code == 200
+        serialized = json.dumps([
+            runs_response.get_json(),
+            events_response.get_json(),
+            samples_response.get_json(),
+        ])
+        assert "SERIAL_123" not in serialized
+        assert "CODE_123" not in serialized
+    finally:
+        history.close()
+
+
 def test_mqtt_connect_callback_requests_full_status_only_for_p1s(monkeypatch):
     monkeypatch.setattr(status_api, "printer_status", {})
+    captured = []
+
+    class FakeHistory:
+        def submit(self, snapshot):
+            captured.append(snapshot)
+
+    monkeypatch.setattr(status_api, "history_store", FakeHistory())
     for printer_id, model in ((1, "P1S"), (2, "X1E")):
         status_api.printer_status[printer_id] = {"connected": False}
         client = MagicMock()
@@ -80,6 +232,7 @@ def test_mqtt_connect_callback_requests_full_status_only_for_p1s(monkeypatch):
             assert json.loads(payload)["pushing"]["command"] == "pushall"
         else:
             client.publish.assert_not_called()
+    assert captured == []
 
 
 def test_main_starts_status_server_without_waiting_for_mqtt_connections(monkeypatch):
@@ -96,6 +249,9 @@ def test_main_starts_status_server_without_waiting_for_mqtt_connections(monkeypa
     monkeypatch.setattr(
         status_api, "install_log_redaction", lambda printers: events.append("redacted")
     )
+    fake_history = MagicMock()
+    fake_history.start.return_value = True
+    monkeypatch.setattr(status_api, "HistoryStore", lambda **kwargs: fake_history)
     monkeypatch.setattr(status_api, "Thread", BackgroundThread)
     monkeypatch.setattr(status_api.app, "run", lambda **kwargs: events.append("api-started"))
 

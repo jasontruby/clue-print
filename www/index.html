@@ -69,9 +69,108 @@
             </div>
         </header>
 
-        <main class="grid-container" id="printers-grid">
-            <!-- Printer cards will be dynamically generated here -->
-        </main>
+        <nav class="view-tabs" aria-label="Dashboard views">
+            <button type="button" class="view-tab active" id="live-tab" aria-selected="true">
+                Live status
+            </button>
+            <button type="button" class="view-tab" id="history-tab" aria-selected="false">
+                History
+            </button>
+        </nav>
+
+        <section id="live-view" aria-labelledby="live-tab">
+            <main class="grid-container" id="printers-grid">
+                <!-- Printer cards will be dynamically generated here -->
+            </main>
+        </section>
+
+        <section id="history-view" aria-labelledby="history-tab" hidden>
+            <h2 class="history-heading">Print history</h2>
+            <form class="history-filters" id="history-filters">
+                <label>
+                    Printer
+                    <select id="history-printer">
+                        <option value="">All printers</option>
+                    </select>
+                </label>
+                <label>
+                    Outcome
+                    <select id="history-outcome">
+                        <option value="">All outcomes</option>
+                        <option value="in_progress">In progress</option>
+                        <option value="completed">Completed</option>
+                        <option value="failed">Failed</option>
+                        <option value="stopped">Stopped</option>
+                        <option value="interrupted">Interrupted</option>
+                        <option value="replaced">Replaced</option>
+                    </select>
+                </label>
+                <label>
+                    Event state
+                    <select id="history-state">
+                        <option value="">All states</option>
+                        <option value="printing">Printing</option>
+                        <option value="paused">Paused</option>
+                        <option value="finished">Finished</option>
+                        <option value="error">Error</option>
+                        <option value="idle">Idle</option>
+                        <option value="offline">Offline</option>
+                    </select>
+                </label>
+                <label>
+                    From (UTC)
+                    <input type="date" id="history-from">
+                </label>
+                <label>
+                    Through (UTC)
+                    <input type="date" id="history-to">
+                </label>
+                <label class="history-search-label">
+                    Job name contains
+                    <input type="search" id="history-query" maxlength="120">
+                </label>
+                <button type="submit" class="history-search-button">Search</button>
+            </form>
+            <p id="history-message" class="history-message" role="status" aria-live="polite">
+                Choose filters and search to view recorded jobs.
+            </p>
+            <div class="history-table-wrap">
+                <table class="history-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Started (UTC)</th>
+                            <th scope="col">Printer</th>
+                            <th scope="col">Model</th>
+                            <th scope="col">Job</th>
+                            <th scope="col">Outcome</th>
+                            <th scope="col">Progress</th>
+                        </tr>
+                    </thead>
+                    <tbody id="history-runs"></tbody>
+                </table>
+            </div>
+            <div class="history-pagination">
+                <button type="button" id="history-previous" disabled>Previous</button>
+                <span id="history-page"></span>
+                <button type="button" id="history-next" disabled>Next</button>
+            </div>
+            <h3 class="history-subheading">Recent events</h3>
+            <div class="history-table-wrap">
+                <table class="history-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Time (UTC)</th>
+                            <th scope="col">Printer</th>
+                            <th scope="col">Event</th>
+                            <th scope="col">State</th>
+                            <th scope="col">Job</th>
+                            <th scope="col">Progress</th>
+                        </tr>
+                    </thead>
+                    <tbody id="history-events"></tbody>
+                </table>
+            </div>
+        </section>
 
         <footer>
             <p>Read-only printer status</p>

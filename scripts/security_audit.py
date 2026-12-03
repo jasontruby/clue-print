@@ -63,6 +63,24 @@ except Exception as e:
     status_body = ""
     failures.append(f"Status endpoint check failed: {e}")
 
+history_bodies = []
+for history_path in (
+    "/api/status/history/runs?page=1&page_size=10",
+    "/api/status/history/events?page=1&page_size=10",
+):
+    try:
+        with urllib.request.urlopen(
+            f"{BASE_URL}{history_path}", timeout=3
+        ) as response:
+            if response.status != 200:
+                failures.append(
+                    f"History endpoint check failed: {history_path} "
+                    f"returned HTTP {response.status}"
+                )
+            history_bodies.append(response.read().decode("utf-8", "ignore"))
+    except Exception as e:
+        failures.append(f"History endpoint check failed: {history_path}: {e}")
+
 logs = subprocess.run(
     ["docker", "logs", CONTAINER_NAME],
     capture_output=True,
@@ -72,8 +90,8 @@ logs = subprocess.run(
 combined_logs = logs.stdout + "\n" + logs.stderr
 
 for canary in canaries:
-    if canary and canary in status_body:
-        failures.append("SEC-02: Canary secret leaked in /api/status/printers")
+    if canary and canary in status_body + "\n" + "\n".join(history_bodies):
+        failures.append("SEC-02: Canary secret leaked in a status or history API response")
     if canary and canary in combined_logs:
         failures.append("SEC-02: Canary secret leaked in container logs")
 

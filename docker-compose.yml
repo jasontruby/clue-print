@@ -1,8 +1,7 @@
 services:
   bambu-farm-monitor:
+    image: ghcr.io/jasontruby/clue-print:latest
     build: .
-    # For production Beelink deploys, replace `build: .` with the pinned private GHCR image:
-    # image: ghcr.io/<org>/epd-farm-monitor:v1.0.0
     container_name: epd-bambu-monitor
     restart: unless-stopped
     ports:
@@ -13,8 +12,18 @@ services:
       - FLASK_DEBUG=0
       - PYTHONDONTWRITEBYTECODE=1
       - TZ=America/New_York
+      - HISTORY_DB_PATH=/app/data/history.sqlite3
+      - HISTORY_ACTIVE_SAMPLE_SECONDS=60
+      - HISTORY_IDLE_SAMPLE_SECONDS=300
+      - HISTORY_SAMPLE_RETENTION_DAYS=90
+      - HISTORY_EVENT_RETENTION_DAYS=365
     volumes:
-      # Host file must be NTFS-restricted via scripts/lock_config_acl.ps1 (SEC-05)
+      # Windows: lock NTFS permissions with the script. Linux: chmod 600 the host file.
       - ./config/printers.json:/app/config/printers.json:ro
+      # Use Docker-managed Linux storage so SQLite does not depend on Windows bind-mount locking.
+      - history-data:/app/data
     security_opt:
       - no-new-privileges:true
+
+volumes:
+  history-data:
