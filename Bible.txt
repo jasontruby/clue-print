@@ -1,15 +1,16 @@
 EPD 3D PRINT FARM DASHBOARD
-WINDOWS INSTALLATION AND OPERATOR MANUAL
+WINDOWS AND RASPBERRY PI INSTALLATION MANUAL
 ============================================================
 
 Purpose
 -------
 
 This manual explains how to set up and run the read-only printer
-status dashboard on the dedicated Beelink Windows computer. It is
-written for someone comfortable with ordinary Windows tasks such
-as opening PowerShell, editing a file in Notepad, and opening a
-web page.
+status dashboard on the dedicated Beelink Windows computer or a
+supported Raspberry Pi. It is written for someone comfortable
+with ordinary Windows tasks such as opening PowerShell, editing
+a file in Notepad, and opening a web page. The Raspberry Pi
+section also explains its basic setup in simple steps.
 
 The dashboard displays printer status. It is not a printer-control
 tool. Do not use it to change printer settings, start jobs, or send
@@ -77,10 +78,11 @@ Move into the project folder:
 
   Set-Location C:\epd-farm-monitor
 
-This manual uses the repository's current Docker Compose settings.
-They build the image on the Beelink from the project files. The
-optional private registry image shown as a comment in
-docker-compose.yml is not enabled by default.
+The Docker Compose file can build the image from the project files
+or pull the published multi-architecture image from GitHub
+Container Registry. The Windows steps below build locally. For a
+Raspberry Pi, use the prebuilt ARM image when a release is
+available; this avoids doing the build work on the Pi.
 
 4. CREATE THE PRINTER CONFIGURATION FILE
 ----------------------------------------
@@ -327,7 +329,413 @@ Never open TCP port 990. Never publish port 1984. Do not expose the
 dashboard to the public internet or put real printer details in
 source control.
 
-10. PROJECT CREDIT
+10. RASPBERRY PI INSTALLATION
+-----------------------------
+
+The application is a small, headless web dashboard and MQTT status
+collector. It does not stream or transcode video. It can therefore
+run on a modest 64-bit Raspberry Pi, but it still needs enough
+memory and a reliable network connection for the full 29-printer
+fleet.
+
+IMAGE ARCHITECTURES AND PI COMPATIBILITY
+----------------------------------------
+
+The release image contains three variants:
+
+  linux/arm64    Recommended 64-bit Linux variant.
+  linux/arm/v7   Compatibility variant for 32-bit ARMv7 devices.
+  linux/amd64    Standard 64-bit Intel/AMD computers.
+
+Docker automatically chooses the matching variant when it pulls
+the image. The pinned Debian and go2rtc base images provide ARM64
+and ARMv7 variants. ARMv6 is not built.
+
+Recommended Raspberry Pi models for a full 29-printer deployment:
+
+  - Raspberry Pi 4 Model B with 4 GB or 8 GB RAM.
+  - Raspberry Pi 400 with 4 GB RAM.
+  - Raspberry Pi Compute Module 4 with 4 GB or 8 GB RAM and a
+    carrier board that provides Ethernet and storage.
+  - Raspberry Pi 5 with 4 GB RAM or more.
+  - Raspberry Pi 500.
+  - Raspberry Pi Compute Module 5 with 4 GB RAM or more and a
+    carrier board that provides Ethernet and storage.
+
+Two GB RAM is the practical minimum for a headless installation;
+four GB or more is recommended for comfortable headroom. The
+Pi 4 Model B, Pi 5, Compute Module 4, and Compute Module 5 have
+lower-memory variants that may run the software, but choose the
+4 GB or larger option for the full farm. Do not buy a 1 GB or
+512 MB version for this 29-printer installation. If buying a used
+board, check the exact memory size; several models were sold with
+different amounts of RAM.
+
+Older Raspberry Pi 3 Model B and B+, Raspberry Pi 2, Compute
+Module 3, Pi 3A+, and Pi Zero 2 W have less memory or less
+performance. They may boot an ARM image, but are not recommended
+for a full 29-printer deployment without performance testing.
+The original Raspberry Pi, Pi 1, original Pi Zero, and Pi Zero W
+use ARMv6 and are not supported by these images. Raspberry Pi Pico
+boards are microcontrollers and cannot run Docker.
+
+These are recommendations, not benchmark results for every
+revision. For the least strain, choose a Pi 4 or Pi 5 with at
+least 4 GB RAM. This fork's CI verifies ARM image builds; it does
+not replace an on-device test with the actual printer network.
+
+HARDWARE AND SOFTWARE TO PREPARE
+-------------------------------
+
+You will need:
+
+  - One of the recommended Raspberry Pi models above.
+  - Its correct official power supply. Use active cooling or a
+    ventilated case, especially for Raspberry Pi 5.
+  - A reliable 32 GB or larger microSD card, preferably a quality
+    A2 card, or a supported SSD.
+  - A wired Ethernet connection to the same trusted network as
+    the printers. Wi-Fi can work, but wired Ethernet is preferred.
+  - A DHCP reservation or other fixed address arranged with the
+    network administrator.
+  - A Windows computer with an SD card reader for the initial OS
+    installation.
+  - Git, Docker Engine, and Docker Compose on the Pi.
+  - Access to this public source repository and to the private
+    GHCR package if the release image is private.
+
+Use Raspberry Pi OS Lite (64-bit). It has no desktop interface,
+which leaves more memory for the service. A monitor and keyboard
+are only needed for initial setup if you do not use SSH.
+
+INSTALL RASPBERRY PI OS
+-----------------------
+
+1. On the Windows computer, download and install Raspberry Pi
+   Imager from:
+
+     https://www.raspberrypi.com/software/
+
+2. Put the microSD card in the Windows computer. Open Raspberry
+   Pi Imager. Choose the correct Raspberry Pi model, choose
+   Raspberry Pi OS Lite (64-bit), and choose the microSD card.
+   Double-check the storage selection: writing the image erases
+   that card.
+
+3. Before writing, open the Imager customization settings. Set a
+   hostname such as farm-monitor-pi, create a Linux username and
+   strong password, and enable SSH. If Ethernet is unavailable,
+   configure Wi-Fi for the trusted network. Do not reuse the
+   printer access codes as the Pi password.
+
+4. Choose Write and wait until Imager says it is complete. Safely
+   eject the card, put it in the Pi, connect Ethernet, and connect
+   the correct power supply. Give it a few minutes to start.
+
+5. Find the Pi's address in the network router or ask the network
+   administrator. From Windows PowerShell, connect to it. Replace
+   the example username and address with the ones you set:
+
+     ssh <linux-user>@<pi-ip-address>
+
+   The first time, Windows may ask whether to trust the host key.
+   Confirm only if the address belongs to your Pi. Enter the Linux
+   password when prompted. Password characters are not displayed
+   while you type; that is normal.
+
+6. Update Raspberry Pi OS, then let it restart:
+
+     sudo apt update
+     sudo apt full-upgrade -y
+     sudo reboot
+
+   Wait a minute, then reconnect using the same SSH command.
+
+CHECK THE PI ARCHITECTURE
+-------------------------
+
+Run these commands after reconnecting:
+
+  uname -m
+  getconf LONG_BIT
+  free -h
+  df -h /
+
+For the recommended setup, uname should show aarch64 and
+getconf should show 64. Confirm the Pi has at least 2 GB of RAM
+(4 GB or more is preferred) and enough free storage. If you see
+armv7l, the 32-bit ARMv7 image may work, but use a 64-bit OS on a
+recommended Pi for the full farm.
+
+INSTALL DOCKER ENGINE AND COMPOSE
+---------------------------------
+
+These commands use Docker's official Debian package repository.
+Raspberry Pi OS 64-bit is Debian-based. Enter the commands in the
+Pi's SSH terminal, not Windows PowerShell:
+
+  sudo apt update
+  sudo apt install -y ca-certificates curl
+  sudo install -m 0755 -d /etc/apt/keyrings
+  sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+  sudo chmod a+r /etc/apt/keyrings/docker.asc
+
+Find the operating-system codename and CPU architecture:
+
+  . /etc/os-release
+  echo "$VERSION_CODENAME"
+  dpkg --print-architecture
+
+Open the Docker repository file:
+
+  sudo nano /etc/apt/sources.list.d/docker.sources
+
+Type these six lines into the file. Replace <codename> with the
+value printed by the echo command. Replace <architecture> with
+the value printed by dpkg; it should be arm64 for the recommended
+64-bit setup.
+
+  Types: deb
+  URIs: https://download.docker.com/linux/debian
+  Suites: <codename>
+  Components: stable
+  Architectures: <architecture>
+  Signed-By: /etc/apt/keyrings/docker.asc
+
+Save in nano by pressing Ctrl+O, Enter, then Ctrl+X. If the
+repository reports that it does not support your OS codename, stop
+and follow Docker's official Debian installation guide linked at
+the end of this manual. Do not substitute a different distribution
+name at random.
+
+Then install Docker and its Compose plugin:
+
+  sudo apt update
+  sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  sudo systemctl enable --now docker
+  sudo docker run hello-world
+
+The final command should print a hello message. Use sudo before
+Docker commands in the rest of this manual. Do not add your
+account to the docker group unless the administrator approves;
+membership in that group grants powerful administrator-level
+access.
+
+GET THE PROJECT AND PRINTER CONFIG
+----------------------------------
+
+Install Git and download the project:
+
+  sudo apt install -y git
+  git clone https://github.com/jasontruby/clue-print.git ~/clue-print
+  cd ~/clue-print
+
+The repository is public, so cloning it does not require a GitHub
+token. The container image may be private and can require separate
+GHCR access.
+
+Create the private printer config and edit it in the terminal:
+
+  cp config/printers.example.json config/printers.json
+  nano config/printers.json
+
+Fill in the 29 printer records using the field-by-field guidance
+in section 4. Replace every canary value with information from
+the approved inventory; exclude Freddie Printz Jr. In nano, save
+with Ctrl+O, press Enter to confirm the filename, then exit with
+Ctrl+X. Do not copy this example file over your real config later.
+
+Check the JSON and make the file private to your Linux account:
+
+  python3 -m json.tool config/printers.json > /dev/null && echo "JSON syntax is valid."
+  chmod 600 config/printers.json
+
+If the JSON command reports an error, edit the file again with
+"nano config/printers.json", correct it, and repeat the check.
+Never put real serials or access codes into Git, chat, or email.
+
+PULL THE PREBUILT ARM IMAGE AND START
+------------------------------------
+
+The release workflow publishes a multi-architecture image when a
+version tag is released. The compose file points to:
+
+  ghcr.io/jasontruby/clue-print:latest
+
+If the package is private, ask the project administrator for
+permission and a GitHub personal access token with read:packages
+access. Sign in without putting the token into the command line:
+
+  sudo docker login ghcr.io --username <github-username>
+
+When Docker asks for a password, paste the approved token and press
+Enter. The token will not appear as you type. Never use a command
+that includes the token text itself.
+
+Pull the release, then start the service:
+
+  sudo docker compose pull
+  sudo docker compose up -d
+  sudo docker compose ps
+
+Docker reads the image's multi-architecture manifest and selects
+linux/arm64 on a 64-bit Pi or linux/arm/v7 on a compatible
+32-bit Pi. You do not need to type a platform override.
+
+HOW THE ARM IMAGE IS PUBLISHED
+------------------------------
+
+The application code is Python, so it does not need a separate
+ARM-only source-code compilation. The Docker release builds
+architecture-specific layers and includes the matching go2rtc
+binary for each target. On every pull request, CI builds ARM64
+and ARMv7 images without publishing them. When a maintainer pushes
+a new version tag beginning with "v", the release workflow builds
+and publishes AMD64, ARM64, and ARMv7 variants to GHCR.
+
+Maintainer release commands (use only after the change is merged
+and an approved new version number has been selected):
+
+  git fetch origin --tags
+  git checkout main
+  git pull origin main
+  git tag --list "v*"
+  git tag -a vX.Y.Z -m "Multi-architecture release"
+  git push origin vX.Y.Z
+
+Replace vX.Y.Z with the approved version, and do not reuse an
+existing tag. GitHub Actions must finish successfully before the
+new image can be pulled. The image is published under both the
+version tag and "latest".
+
+If no tagged image has been published yet, or you intentionally
+want to build from source on the Pi, run this instead:
+
+  sudo docker compose up -d --build
+
+Building on the Pi takes longer and uses more CPU while the build
+runs. Use a recommended 4 GB or larger Pi. For regular use, prefer
+the prebuilt image so the Pi only downloads and runs its native
+ARM image.
+
+VERIFY THE PI INSTALLATION
+--------------------------
+
+Check that the container is running:
+
+  sudo docker compose ps
+
+Check that the local dashboard responds:
+
+  curl -fsS http://127.0.0.1:8080/api/status/printers
+
+From a browser on the Pi or another trusted LAN computer, open:
+
+  http://<pi-ip-address>:8080
+
+Replace <pi-ip-address> with the Pi's reserved network address.
+Each configured printer should have a card. Actual online/offline
+status depends on the printers and network.
+
+The network administrator must restrict port 8080 to the trusted
+LAN. Docker-published ports can bypass some Linux firewall rules;
+do not assume that a host firewall alone blocks access. Never
+expose this dashboard to the public internet. Port 1984 must not
+be reachable from the LAN, and TCP port 990 must remain closed.
+Allow the Pi to reach printer networks on TCP port 8883.
+
+UPDATING THE PI
+---------------
+
+To update the source checkout and pull the latest released image:
+
+  cd ~/clue-print
+  git pull origin main
+  sudo docker compose pull
+  sudo docker compose up -d
+  sudo docker compose ps
+
+The image only changes when a multi-architecture release is
+published. If only printers.json changed, do not rebuild or pull
+an image. Recheck permissions and restart instead:
+
+  chmod 600 config/printers.json
+  sudo docker compose restart bambu-farm-monitor
+  sudo docker compose ps
+
+To stop the service without deleting its config:
+
+  sudo docker compose down
+
+To rebuild from source after application code or the Dockerfile
+changes:
+
+  sudo docker compose up -d --build
+  sudo docker compose ps
+
+Do not use "docker compose down -v"; it is not needed to rebuild
+and can remove Docker-managed data.
+
+RASPBERRY PI TROUBLESHOOTING
+----------------------------
+
+If Docker says "no matching manifest":
+
+  - Check "uname -m" and "getconf LONG_BIT".
+  - Use Raspberry Pi OS Lite (64-bit) on a recommended model.
+  - Run "sudo docker compose pull" again after confirming the
+    multi-architecture release has been published.
+  - Ask the project administrator to check the release workflow.
+
+If the dashboard does not open:
+
+  - Run "sudo docker compose ps".
+  - Read recent service messages with:
+
+      sudo docker compose logs --tail=100 bambu-farm-monitor
+
+  - Check that Docker is running with "sudo systemctl status
+    docker".
+  - Check the Pi's reserved IP address and the network rules for
+    TCP ports 8080 and 8883.
+
+Keep logs private. Do not copy them into chat or email, even
+though the application is designed to redact sensitive values.
+
+OFFICIAL REFERENCES
+-------------------
+
+Raspberry Pi Imager:
+  https://www.raspberrypi.com/software/
+
+Raspberry Pi 4:
+  https://www.raspberrypi.com/products/raspberry-pi-4-model-b/
+
+Raspberry Pi 5:
+  https://www.raspberrypi.com/products/raspberry-pi-5/
+
+Raspberry Pi 400:
+  https://www.raspberrypi.com/products/raspberry-pi-400/
+
+Raspberry Pi 500:
+  https://www.raspberrypi.com/products/raspberry-pi-500/
+
+Compute Module 4:
+  https://www.raspberrypi.com/products/compute-module-4/
+
+Compute Module 5:
+  https://www.raspberrypi.com/products/compute-module-5/
+
+Raspberry Pi processor and architecture information:
+  https://www.raspberrypi.com/documentation/computers/processors.html
+
+Docker Engine on Debian:
+  https://docs.docker.com/engine/install/debian/
+
+Docker multi-platform images:
+  https://docs.docker.com/build/building/multi-platform/
+
+11. PROJECT CREDIT
 ------------------
 
 This is a hardened fork of neospektra's Bambu Farm Monitor. The

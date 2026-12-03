@@ -1,8 +1,7 @@
 services:
   bambu-farm-monitor:
+    image: ghcr.io/jasontruby/clue-print:latest
     build: .
-    # For production Beelink deploys, replace `build: .` with the pinned private GHCR image:
-    # image: ghcr.io/<org>/epd-farm-monitor:v1.0.0
     container_name: epd-bambu-monitor
     restart: unless-stopped
     ports:
@@ -14,7 +13,7 @@ services:
       - PYTHONDONTWRITEBYTECODE=1
       - TZ=America/New_York
     volumes:
-      # Host file must be NTFS-restricted via scripts/lock_config_acl.ps1 (SEC-05)
+      # Windows: lock NTFS permissions with the script. Linux: chmod 600 the host file.
       - ./config/printers.json:/app/config/printers.json:ro
     security_opt:
       - no-new-privileges:true

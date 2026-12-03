@@ -4,15 +4,15 @@ Hardened application integration for `neospektra/bambu-farm-monitor` v3.4.0, pin
 
 Designed for the EPD print farm's **29 Bambu Lab printers** (10 P1S, 8 X1E, 2 H2D, 3 H2C, 6 X2D; *Freddie Printz Jr.* excluded) running read-only on a dedicated Beelink mini PC (Windows + Docker Desktop WSL 2).
 
-See [Bible.txt](Bible.txt) for the step-by-step Windows installation, printer setup, and image rebuild manual.
+See [Bible.txt](Bible.txt) for step-by-step Windows and Raspberry Pi setup, printer configuration, and image rebuild instructions. Tagged releases publish `linux/amd64`, `linux/arm64`, and `linux/arm/v7` variants.
 
 ## Repository Layout
 
 ```text
 epd-farm-monitor/
 ├── .github/workflows/
-│   ├── ci.yml                     # 3-gate CI (static constraints, pytest, container audit + E2E)
-│   └── release.yml                # Tagged v* release publisher to private ghcr.io
+│   ├── ci.yml                     # 4-gate CI, including ARM64 and ARMv7 image builds
+│   └── release.yml                # Tagged v* multi-architecture publisher to private ghcr.io
 ├── app/
 │   ├── __init__.py
 │   ├── log_sanitizer.py           # SEC-02 global log redaction filter
@@ -45,7 +45,7 @@ epd-farm-monitor/
 ├── Bible.txt                     # Plain-language Windows installation and operator manual
 ├── CONSTRAINTS.md                 # Binding security & operational contract
 ├── Dockerfile                     # Pinned upstream go2rtc runtime and status API
-├── docker-compose.yml             # Hardened compose (MAX_PRINTERS=32, no port 1984, ro config)
+├── docker-compose.yml             # Hardened multi-architecture compose (MAX_PRINTERS=32, no port 1984)
 ├── nginx.conf                     # Hardened reverse proxy blocking all config/mutation/go2rtc APIs
 ├── supervisord.conf               # nginx, status API, and loopback-only go2rtc
 └── pytest.ini
