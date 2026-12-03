@@ -1,0 +1,105 @@
+name: EPD Farm Monitor CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  static-constraints:
+    name: Gate 1 - Static Security & Constraints
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: SEC-01 - Enforce read-only MQTT (P1S pushall exception only)
+        run: python3 scripts/check_readonly_mqtt.py
+
+      - name: SEC-02 - Confirm real printer config is never tracked in git
+        run: |
+          if git ls-files --error-unmatch config/printers.json 2>/dev/null; then
+            echo "FAIL (SEC-02): config/printers.json is tracked in git!"
+            exit 1
+          fi
+
+      - name: SEC-03 - Confirm interactive installer and setup pages are absent
+        run: |
+          for forbidden in scripts/install-windows.ps1 web/settings.html web/setup.html; do
+            if [ -f "$forbidden" ]; then
+              echo "FAIL (SEC-03): Forbidden file exists: $forbidden"
+              exit 1
+            fi
+          done
+
+      - name: SEC-04 & OPS-01 - Audit docker-compose.yml ports and scale floor
+        run: |
+          if grep -qE '^\s*-\s*"?1984:' docker-compose.yml; then
+            echo "FAIL (SEC-04): Host port 1984 is exposed in docker-compose.yml"
+            exit 1
+          fi
+          grep -q 'MAX_PRINTERS=32' docker-compose.yml || {
+            echo "FAIL (OPS-01): MAX_PRINTERS=32 missing from docker-compose.yml"
+            exit 1
+          }
+
+  unit-and-integration:
+    name: Gate 2 - Unit & 29-Printer Integration Tests
+    needs: static-constraints
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: pip install pytest
+
+      - name: Run unit and integration suite
+        run: pytest tests/ -m "not e2e" -v
+
+  container-audit-e2e:
+    name: Gate 3 - Container Security Audit & 1080p Kiosk E2E
+    needs: unit-and-integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Playwright & Chromium
+        run: |
+          pip install pytest playwright
+          playwright install chromium
+
+      - name: Boot hardened container with dummy canary config
+        run: |
+          cp config/printers.example.json config/printers.json
+          docker compose up -d --build
+          for i in $(seq 1 15); do
+            curl -sf http://127.0.0.1:8080/ >/dev/null && break
+            sleep 2
+          done
+
+      - name: Run runtime security & leak audit (SEC-02, SEC-03, SEC-04)
+        run: python3 scripts/security_audit.py
+
+      - name: Run 1080p shop TV Playwright E2E smoke test
+        run: pytest tests/test_ui_kiosk.py -m e2e -v
+
+      - name: Tear down container and scrub temp config
+        if: always()
+        run: |
+          docker compose down -v
+          rm -f config/printers.json

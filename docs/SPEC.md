@@ -1,0 +1,18 @@
+# Specification: EPD 3D Print Farm Dashboard (Stage 1)
+
+## 1. Objective & Context
+Build and deploy a live, read-only status dashboard for the EPD print farm's **29 Bambu Lab printers** (10 P1S, 8 X1E, 2 H2D, 3 H2C, 6 X2D). Runs on a dedicated Beelink mini PC and is viewable on a shop TV or local browser without Grok Bot.
+
+Stage 1 forks `neospektra/bambu-farm-monitor` (v3.4.0, commit `255880c`) and hardens it for read-only shop deployment.
+
+## 2. Scope & Boundaries
+* **In Scope:** Farm summary header, 29-printer status grid (online/offline, state, active job, progress, ETA, temps, AMS colors), live alerts feed, security hardening, multi-subnet LAN MQTT (`192.168.1.x`, `192.168.2.x`, `192.168.6.x`), and Anthony-approved info-only P1S `pushall`.
+* **Out of Scope (Stage 2):** Asana & 3D Print Database queues, weekly print-hour capacity math, automated scheduling ("3D Print Bot"), printer control commands, and retired hardware (*Freddie Printz Jr.*).
+
+## 3. Acceptance Criteria (Definition of Done)
+- [ ] Private fork builds cleanly and passes `scripts/check_readonly_mqtt.py` (at most 1 approved P1S `pushall` call).
+- [ ] `scripts/security_audit.py` confirms HTTP `403`/`404` on `/api/config/*`, `/settings.html`, `/setup.html`, `/api/status/reconnect`, `/api/status/mqtt-test/*`, and `go2rtc` `/api/*`.
+- [ ] Port `1984` is unreachable from the LAN; TCP `990` remains closed in UniFi.
+- [ ] Container logs and `/api/status/*` payloads contain zero access codes, serials, or `rtspx://` credential strings.
+- [ ] All 24 active printers report live telemetry and the 5 down printers render offline cleanly.
+- [ ] UI renders all 29 tiles cleanly at 1920x1080 on the shop TV without horizontal overflow.

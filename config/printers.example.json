@@ -1,0 +1,16 @@
+[
+  {
+    "name": "Example-P1S-01",
+    "model": "P1S",
+    "ip": "192.168.6.250",
+    "serial": "DUMMY_SER_000001",
+    "access_code": "DUMMY001"
+  },
+  {
+    "name": "Example-X1E-01",
+    "model": "X1E",
+    "ip": "192.168.2.250",
+    "serial": "DUMMY_SER_000002",
+    "access_code": "DUMMY002"
+  }
+]

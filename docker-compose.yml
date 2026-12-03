@@ -1,0 +1,20 @@
+services:
+  bambu-farm-monitor:
+    build: .
+    # For production Beelink deploys, replace `build: .` with the pinned private GHCR image:
+    # image: ghcr.io/<org>/epd-farm-monitor:v1.0.0
+    container_name: epd-bambu-monitor
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+      # Port 1984 (go2rtc) is intentionally NOT published (SEC-04)
+    environment:
+      - MAX_PRINTERS=32
+      - FLASK_DEBUG=0
+      - PYTHONDONTWRITEBYTECODE=1
+      - TZ=America/New_York
+    volumes:
+      # Host file must be NTFS-restricted via scripts/lock_config_acl.ps1 (SEC-05)
+      - ./config/printers.json:/app/config/printers.json:ro
+    security_opt:
+      - no-new-privileges:true
