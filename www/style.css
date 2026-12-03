@@ -1034,3 +1034,127 @@ footer p {
         grid-template-columns: minmax(0, 1fr) !important;
     }
 }
+
+.view-tabs {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin: 0 0 16px;
+}
+
+.view-tab,
+.history-search-button,
+.history-pagination button {
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 8px;
+    padding: 9px 16px;
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    font: inherit;
+    cursor: pointer;
+}
+
+.view-tab.active,
+.history-search-button:hover,
+.history-pagination button:not(:disabled):hover {
+    background: rgba(76, 175, 80, 0.55);
+}
+
+.history-heading,
+.history-subheading {
+    margin: 18px 0 12px;
+}
+
+.history-filters {
+    display: flex;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 14px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.2);
+}
+
+.history-filters label {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 0.85rem;
+}
+
+.history-filters input,
+.history-filters select {
+    min-height: 38px;
+    min-width: 150px;
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    border-radius: 6px;
+    padding: 6px 8px;
+    background: #fff;
+    color: #222;
+    font: inherit;
+}
+
+.history-search-label {
+    flex: 1 1 220px;
+}
+
+.history-search-label input {
+    width: 100%;
+}
+
+.history-message {
+    min-height: 1.5em;
+    margin: 12px 0;
+}
+
+.history-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.2);
+}
+
+.history-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+}
+
+.history-table th,
+.history-table td {
+    max-width: 360px;
+    padding: 9px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+    overflow-wrap: anywhere;
+}
+
+.history-table th {
+    position: sticky;
+    top: 0;
+    background: rgba(0, 0, 0, 0.38);
+}
+
+.history-pagination {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 14px;
+    margin: 14px 0;
+}
+
+.history-pagination button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+@media (max-width: 768px) {
+    .history-filters {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .history-filters input,
+    .history-filters select {
+        width: 100%;
+    }
+}

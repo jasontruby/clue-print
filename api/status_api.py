@@ -5,12 +5,14 @@ import json
 import logging
 import os
 import ssl
+import sqlite3
 from threading import RLock, Thread
 from datetime import datetime, timedelta, timezone
 
 import paho.mqtt.client as mqtt
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 
+from app.history_store import HistoryStore
 from app.log_sanitizer import install_log_redaction
 from app.mqtt_pushall import request_p1s_full_status
 from app.status_serializer import sanitize_printer_status
@@ -23,6 +25,7 @@ printer_configs = []
 printer_status = {}
 mqtt_clients = {}
 status_lock = RLock()
+history_store = None
 
 
 def load_config():
@@ -120,6 +123,7 @@ def on_connect(client, userdata, flags, result_code):
         logger.warning("MQTT connection failed for printer %s", printer_id)
         with status_lock:
             printer_status[printer_id]["connected"] = False
+        record_history(printer_id)
         return
 
     client.subscribe(f"device/{userdata['serial']}/report")
@@ -154,7 +158,9 @@ def on_message(client, userdata, message):
         })
 
         new_state = status["print_status"].upper()
-        if status["print_file"] or new_state in ("IDLE", "FINISH", "FAILED"):
+        if status["print_file"] or new_state in (
+            "RUNNING", "PAUSE", "IDLE", "FINISH", "FAILED"
+        ):
             current.update({
                 "print_progress": status["print_progress"],
                 "print_time_remaining": status["print_time_remaining"],
@@ -163,6 +169,7 @@ def on_message(client, userdata, message):
             })
         if status["ams"]:
             current["ams"] = status["ams"]
+    record_history(printer_id)
 
 
 def on_disconnect(client, userdata, result_code):
@@ -170,6 +177,7 @@ def on_disconnect(client, userdata, result_code):
     with status_lock:
         if printer_id in printer_status:
             printer_status[printer_id]["connected"] = False
+    record_history(printer_id)
 
 
 def connect_printer_mqtt(printer):
@@ -222,9 +230,18 @@ def connect_printer_mqtt(printer):
 
 
 def initialize_status_api():
-    global printer_configs
+    global history_store, printer_configs
     printer_configs = load_config()
     install_log_redaction(printer_configs)
+    history_store = HistoryStore(
+        db_path=os.environ.get("HISTORY_DB_PATH", "/app/data/history.sqlite3"),
+        active_sample_seconds=os.environ.get("HISTORY_ACTIVE_SAMPLE_SECONDS", "60"),
+        idle_sample_seconds=os.environ.get("HISTORY_IDLE_SAMPLE_SECONDS", "300"),
+        sample_retention_days=os.environ.get("HISTORY_SAMPLE_RETENTION_DAYS", "90"),
+        event_retention_days=os.environ.get("HISTORY_EVENT_RETENTION_DAYS", "365"),
+    )
+    if not history_store.start():
+        logger.error("Historical storage is unavailable; live status will continue")
 
 
 def connect_configured_printers():
@@ -280,6 +297,55 @@ def _dashboard_status(printer):
     )
 
 
+def record_history(printer_id):
+    if history_store is None:
+        return
+    printer = next(
+        (configured for configured in printer_configs if configured["id"] == printer_id),
+        None,
+    )
+    if printer is None:
+        return
+    history_store.submit(_dashboard_status(printer))
+
+
+def _history_integer(name, default, minimum, maximum):
+    value = request.args.get(name)
+    if value is None:
+        return default
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise ValueError(f"{name} must be an integer") from None
+    if not minimum <= parsed <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return parsed
+
+
+def _history_time_bound(value, inclusive_end=False):
+    if not value:
+        return None
+    try:
+        if len(value) == 10:
+            parsed = datetime.fromisoformat(value).replace(tzinfo=timezone.utc)
+            if inclusive_end:
+                parsed += timedelta(days=1)
+        else:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            parsed = parsed.astimezone(timezone.utc)
+    except ValueError:
+        raise ValueError("from and to must be ISO dates or timestamps") from None
+    return parsed.isoformat(timespec="microseconds")
+
+
+def _history_error_response():
+    if history_store is None or not history_store.healthy:
+        return jsonify({"error": "History storage is unavailable"}), 503
+    return None
+
+
 @app.get("/api/status/printers")
 def get_all_status():
     return jsonify([_dashboard_status(printer) for printer in printer_configs])
@@ -291,6 +357,119 @@ def get_printer_status(printer_id):
         if printer["id"] == printer_id:
             return jsonify(_dashboard_status(printer))
     return jsonify({"error": "Printer not found"}), 404
+
+
+@app.get("/api/status/history/health")
+def get_history_health():
+    if history_store is None:
+        return jsonify({"available": False}), 503
+    health = history_store.health()
+    return jsonify(health), 200 if health["available"] else 503
+
+
+@app.get("/api/status/history/runs")
+def get_history_runs():
+    unavailable = _history_error_response()
+    if unavailable:
+        return unavailable
+    try:
+        printer_id = request.args.get("printer_id")
+        if printer_id is not None:
+            printer_id = int(printer_id)
+            if printer_id < 1:
+                raise ValueError("printer_id must be positive")
+        outcome = request.args.get("outcome")
+        if outcome and outcome not in {
+            "in_progress", "completed", "failed", "stopped", "interrupted", "replaced"
+        }:
+            raise ValueError("outcome is invalid")
+        query = request.args.get("q", "").strip()
+        if len(query) > 120:
+            raise ValueError("q must be 120 characters or fewer")
+        start_at = _history_time_bound(request.args.get("from"))
+        end_at = _history_time_bound(request.args.get("to"), inclusive_end=True)
+        page = _history_integer("page", 1, 1, 100000)
+        page_size = _history_integer("page_size", 50, 1, 100)
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    try:
+        result = history_store.list_runs(
+            printer_id=printer_id,
+            outcome=outcome,
+            query=query,
+            start_at=start_at,
+            end_at=end_at,
+            limit=page_size,
+            offset=(page - 1) * page_size,
+        )
+    except (OSError, sqlite3.Error):
+        logger.error("History query failed")
+        return jsonify({"error": "History query failed"}), 503
+    result.update({"page": page, "page_size": page_size})
+    return jsonify(result)
+
+
+@app.get("/api/status/history/runs/<int:run_id>/samples")
+def get_history_samples(run_id):
+    unavailable = _history_error_response()
+    if unavailable:
+        return unavailable
+    try:
+        samples = history_store.list_samples(run_id, limit=500)
+    except (OSError, sqlite3.Error, ValueError):
+        logger.error("History sample query failed")
+        return jsonify({"error": "History query failed"}), 503
+    return jsonify({"items": samples, "limit": 500})
+
+
+@app.get("/api/status/history/events")
+def get_history_events():
+    unavailable = _history_error_response()
+    if unavailable:
+        return unavailable
+    try:
+        printer_id = request.args.get("printer_id")
+        if printer_id is not None:
+            printer_id = int(printer_id)
+            if printer_id < 1:
+                raise ValueError("printer_id must be positive")
+        event_type = request.args.get("type")
+        if event_type and event_type not in {
+            "online", "offline", "print_started", "paused", "resumed",
+            "print_completed", "print_failed", "print_stopped",
+            "print_interrupted", "state_changed",
+        }:
+            raise ValueError("type is invalid")
+        state = request.args.get("state")
+        if state and state not in {
+            "printing", "paused", "finished", "error", "idle", "offline"
+        }:
+            raise ValueError("state is invalid")
+        query = request.args.get("q", "").strip()
+        if len(query) > 120:
+            raise ValueError("q must be 120 characters or fewer")
+        start_at = _history_time_bound(request.args.get("from"))
+        end_at = _history_time_bound(request.args.get("to"), inclusive_end=True)
+        page = _history_integer("page", 1, 1, 100000)
+        page_size = _history_integer("page_size", 50, 1, 100)
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    try:
+        result = history_store.list_events(
+            printer_id=printer_id,
+            event_type=event_type,
+            state=state,
+            query=query,
+            start_at=start_at,
+            end_at=end_at,
+            limit=page_size,
+            offset=(page - 1) * page_size,
+        )
+    except (OSError, sqlite3.Error):
+        logger.error("History event query failed")
+        return jsonify({"error": "History query failed"}), 503
+    result.update({"page": page, "page_size": page_size})
+    return jsonify(result)
 
 
 def main():

@@ -735,9 +735,250 @@ Docker Engine on Debian:
 Docker multi-platform images:
   https://docs.docker.com/build/building/multi-platform/
 
-11. PROJECT CREDIT
+11. HISTORICAL PRINT HISTORY
+----------------------------
+
+The History view saves printer events and print runs in a local
+SQLite database. The database is on the computer running Docker,
+not inside the replaceable container image. Rebuilding the image
+does not delete it.
+
+History collection uses the existing read-only MQTT reports. It
+does not send printer commands. It records online/offline and
+print-state changes, and samples telemetry about once per minute
+while printing and once every five minutes while idle. Sampling
+can only happen when the service receives a printer report.
+
+The database contains printer display names, model, job names,
+print status, progress, temperatures, and approved AMS display
+data. It does not store printer access codes, serial numbers, IP
+addresses, RTSP URLs, or raw MQTT payloads. Treat job names and
+production history as private business information.
+
+CREATE AND CHECK THE HISTORY DATABASE
+-------------------------------------
+
+On the Windows Beelink:
+
+1. Open PowerShell and go to the folder containing
+   docker-compose.yml:
+
+     Set-Location C:\epd-farm-monitor
+
+   If your project is in a different folder, use that folder
+   instead.
+
+2. The Compose file creates a persistent Docker-managed volume
+   named `history-data` automatically. The actual Docker volume
+   name includes the Compose project name. Do not remove the
+   volume when updating the source code.
+
+3. Rebuild and start the service so the database is initialized:
+
+     docker compose up -d --build
+     docker compose ps
+
+4. Check whether history storage is ready:
+
+     Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/status/history/health"
+
+   A working service reports `available` as `True`. The database
+   is `/app/data/history.sqlite3` inside the container and is
+   stored in the Compose-managed volume. Do not create, edit, or
+   delete the database manually.
+
+On a Raspberry Pi, run the matching commands in its SSH terminal:
+
+     cd ~/clue-print
+     sudo docker compose up -d --build
+     sudo docker compose ps
+     curl -fsS http://127.0.0.1:8080/api/status/history/health
+
+Docker creates the persistent volume automatically. It is stored
+on the Pi's Docker data disk. An SSD or quality high-endurance
+card is preferable for long-term history writes.
+
+OPEN AND SEARCH HISTORY
+-----------------------
+
+1. Open the dashboard at `http://<dashboard-address>:8080` from
+   the trusted farm network. Replace the example address with the
+   Beelink or Pi's reserved IP address.
+
+2. Select the History tab. Choose a printer, outcome, date range,
+   or part of a job name, then select Search. Dates are interpreted
+   as UTC. Leave a filter blank to include all values for it.
+
+3. Use Previous and Next below the print-run table to move through
+   result pages. The dashboard shows recent printer events below
+   the runs.
+
+4. History begins when this version is installed. It cannot
+   recreate prints from before installation. If the History view
+   is empty, confirm that a configured printer is online and
+   reporting:
+
+     Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/status/printers"
+
+   A printer that is offline or has never sent a status report
+   cannot provide historical telemetry.
+
+For a quick command-line check in Windows PowerShell:
+
+     $history = Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/status/history/runs?page=1&page_size=20"
+     $history.items | Select-Object printer_name, model, job_name, outcome, last_progress_pct | Format-Table
+
+You can also read a filtered result directly from the API. This
+example searches printer 1 for a job name containing "sample"
+between two UTC dates:
+
+     Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/status/history/runs?printer_id=1&from=2026-12-01&to=2026-12-31&q=sample&page=1&page_size=50"
+
+The read-only API paths are:
+
+  /api/status/history/health
+  /api/status/history/runs
+  /api/status/history/events
+  /api/status/history/runs/<run-id>/samples
+
+The runs and events endpoints accept `printer_id`, `from`, `to`,
+`q`, `page`, and `page_size`. Runs also accept `outcome`.
+Use an ISO date such as `2026-12-01` for date filters. Pages
+contain at most 100 records; each run's sample endpoint returns
+at most 500 samples. Keep port 8080 restricted to the trusted
+LAN. These endpoints do not require a login and must not be
+exposed to the public internet.
+
+SAMPLE RATE AND RETENTION
+-------------------------
+
+The supplied docker-compose.yml sets these defaults:
+
+  HISTORY_ACTIVE_SAMPLE_SECONDS=60
+  HISTORY_IDLE_SAMPLE_SECONDS=300
+  HISTORY_SAMPLE_RETENTION_DAYS=90
+  HISTORY_EVENT_RETENTION_DAYS=365
+
+State changes are saved immediately. Routine telemetry samples
+are rate-limited to the interval shown. Old detailed samples are
+removed after 90 days; events and completed print-run summaries
+are kept for up to 365 days. Cleanup runs automatically. Changing
+these settings later cannot restore records that were already
+removed.
+
+To change a value, edit the corresponding environment entry in
+docker-compose.yml, save the file, and recreate the container:
+
+  Windows:
+    docker compose up -d
+
+  Raspberry Pi:
+    sudo docker compose up -d
+
+Do not delete the `history-data` Docker volume to change sample
+rate or retention. Do not put the database in Git, the Docker
+image, or the printer configuration file.
+
+MAKE A CONSISTENT BACKUP
+------------------------
+
+Use the built-in SQLite backup command while the dashboard is
+running. It includes pending SQLite write-ahead-log data and
+checks the backup's integrity.
+
+On Windows PowerShell:
+
+     Set-Location C:\epd-farm-monitor
+     New-Item -ItemType Directory -Force .\history-backups
+     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+     docker compose exec -T bambu-farm-monitor python3 -m app.history_store backup "/app/data/backups/history-$stamp.sqlite3"
+     docker compose cp "bambu-farm-monitor:/app/data/backups/history-$stamp.sqlite3" ".\history-backups\"
+     Get-ChildItem .\history-backups
+
+On a Raspberry Pi:
+
+     cd ~/clue-print
+     mkdir -p history-backups
+     STAMP=$(date -u +%Y%m%d-%H%M%S)
+     sudo docker compose exec -T bambu-farm-monitor python3 -m app.history_store backup "/app/data/backups/history-$STAMP.sqlite3"
+     sudo docker compose cp "bambu-farm-monitor:/app/data/backups/history-$STAMP.sqlite3" ./history-backups/
+     ls -lh ./history-backups
+
+Copy a completed backup to a separate, approved storage location
+so it is still available if the Docker host's disk fails. A
+restricted Google Workspace folder can be a secondary destination
+only if the project administrator approves its access. Do not
+upload printer configuration, credentials, serials, IP addresses,
+or raw MQTT data. The application does not currently upload to
+Google Workspace automatically.
+
+RESTORE A HISTORY BACKUP
+------------------------
+
+Restore only a backup created by the built-in command. Replace
+the example backup filename below with the exact file you want.
+Stop the service before replacing the live database.
+
+On Windows PowerShell:
+
+     Set-Location C:\epd-farm-monitor
+     docker compose cp ".\history-backups\history-YYYYMMDD-HHMMSS.sqlite3" "bambu-farm-monitor:/app/data/restore.sqlite3"
+     docker compose stop bambu-farm-monitor
+     docker compose run --rm --no-deps bambu-farm-monitor python3 -m app.history_store restore /app/data/restore.sqlite3
+     docker compose up -d
+     docker compose exec -T bambu-farm-monitor rm -f /app/data/restore.sqlite3
+     Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/status/history/health"
+
+On a Raspberry Pi:
+
+     cd ~/clue-print
+     sudo docker compose cp ./history-backups/history-YYYYMMDD-HHMMSS.sqlite3 bambu-farm-monitor:/app/data/restore.sqlite3
+     sudo docker compose stop bambu-farm-monitor
+     sudo docker compose run --rm --no-deps bambu-farm-monitor python3 -m app.history_store restore /app/data/restore.sqlite3
+     sudo docker compose up -d
+     sudo docker compose exec -T bambu-farm-monitor rm -f /app/data/restore.sqlite3
+     curl -fsS http://127.0.0.1:8080/api/status/history/health
+
+If the health check does not report `available: true`, check the
+service logs and confirm the Docker-managed volume has free disk
+space. Keep the backup file until you have confirmed the History
+view opens and shows the expected records.
+
+HISTORY TROUBLESHOOTING
+-----------------------
+
+If the health check fails:
+
+  - Check service state:
+
+      Windows: docker compose ps
+      Raspberry Pi: sudo docker compose ps
+
+  - Read recent service logs:
+
+      Windows: docker compose logs --tail=100 bambu-farm-monitor
+      Raspberry Pi: sudo docker compose logs --tail=100 bambu-farm-monitor
+
+  - Check that the Docker-managed history volume is present and
+    the Docker host has free disk space.
+  - Do not delete the database. Make a backup before attempting
+    repair or restore.
+
+If health is ready but no jobs appear:
+
+  - Confirm `/api/status/printers` shows the expected printers.
+  - Confirm the printer is online and has sent a status report.
+  - Clear the date, printer, outcome, and job-name filters and
+    select Search again.
+  - Remember that history is not backfilled from before the
+    feature was installed.
+
+Keep the database and backups private. They are operational
+records even though the application redacts configured secrets.
+
+12. PROJECT CREDIT
 ------------------
 
 This is a hardened fork of neospektra's Bambu Farm Monitor. The
 project also credits Anthony Buonfiglio, Lydia Tuttle, Grok bot,
-and Gemini 4 Neon. The full attribution is in README.md.
+and Gemini 4 Neon.

@@ -21,3 +21,10 @@
 - **T3.1 (Cait + Dev):** Pull tagged image on Beelink, populate `config/printers.json` locally, run `scripts/lock_config_acl.ps1`, start container.
 - **T3.2 (Dev + Cait):** Run live production verification matrix from a second LAN machine.
 - **T3.3 (Anthony + Cait):** Decide post-migration Drive sheet code cleanup/rotation; launch shop TV kiosk.
+
+## Phase 4: Persistent Printer History
+- **T4.1:** Add a versioned SQLite schema for print runs, state events, and sanitized telemetry samples; persist it in a host-mounted `data/` directory.
+- **T4.2:** Record lifecycle changes immediately and apply bounded sampling intervals; preserve active print runs across service restarts and enforce documented retention.
+- **T4.3:** Add GET-only, parameterized, paginated history APIs and the dashboard History view without adding MQTT publish operations.
+- **T4.4:** Add consistent backup/restore commands and granular Windows/Pi operator instructions; keep Google Workspace optional and outside the live write path.
+- **T4.5:** Test canary-secret redaction, read-only routes, 29-printer volume, restart/backup/restore, retention, and History UI behavior before deployment.

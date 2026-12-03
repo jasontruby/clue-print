@@ -119,7 +119,7 @@ jobs:
       - name: Tear down container and scrub temp config
         if: always()
         run: |
-          docker compose down -v
+          docker compose down
           rm -f config/printers.json
 
   arm-image-build:

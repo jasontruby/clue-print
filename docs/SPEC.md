@@ -1,12 +1,12 @@
 # Specification: EPD 3D Print Farm Dashboard (Stage 1)
 
 ## 1. Objective & Context
-Build and deploy a live, read-only status dashboard for the EPD print farm's **29 Bambu Lab printers** (10 P1S, 8 X1E, 2 H2D, 3 H2C, 6 X2D). Runs on a dedicated Beelink mini PC and is viewable on a shop TV or local browser without Grok Bot.
+Build and deploy a live, read-only status dashboard with a searchable historical record for the EPD print farm's **29 Bambu Lab printers** (10 P1S, 8 X1E, 2 H2D, 3 H2C, 6 X2D). Runs on a dedicated Beelink mini PC and is viewable on a shop TV or local browser without Grok Bot.
 
 Stage 1 forks `neospektra/bambu-farm-monitor` (v3.4.0, commit `255880c`) and hardens it for read-only shop deployment.
 
 ## 2. Scope & Boundaries
-* **In Scope:** Farm summary header, 29-printer status grid (online/offline, state, active job, progress, ETA, temps, AMS colors), live alerts feed, security hardening, multi-subnet LAN MQTT (`192.168.1.x`, `192.168.2.x`, `192.168.6.x`), and Anthony-approved info-only P1S `pushall`.
+* **In Scope:** Farm summary header, 29-printer status grid (online/offline, state, active job, progress, ETA, temps, AMS colors), searchable job/event history with local persistent storage, live alerts feed, security hardening, multi-subnet LAN MQTT (`192.168.1.x`, `192.168.2.x`, `192.168.6.x`), and Anthony-approved info-only P1S `pushall`.
 * **Out of Scope (Stage 2):** Asana & 3D Print Database queues, weekly print-hour capacity math, automated scheduling ("3D Print Bot"), printer control commands, and retired hardware (*Freddie Printz Jr.*).
 
 ## 3. Acceptance Criteria (Definition of Done)
@@ -16,3 +16,6 @@ Stage 1 forks `neospektra/bambu-farm-monitor` (v3.4.0, commit `255880c`) and har
 - [ ] Container logs and `/api/status/*` payloads contain zero access codes, serials, or `rtspx://` credential strings.
 - [ ] All 24 active printers report live telemetry and the 5 down printers render offline cleanly.
 - [ ] UI renders all 29 tiles cleanly at 1920x1080 on the shop TV without horizontal overflow.
+- [ ] Sanitized print runs, lifecycle events, and rate-limited telemetry samples persist in a host-mounted SQLite database across container rebuilds and restarts.
+- [ ] History is searchable by printer, date range, outcome/state, and job name through GET-only APIs and a dashboard History view.
+- [ ] Retention, consistent backup, and restore are documented and tested; the database and API contain no configured credentials, serials, IP addresses, RTSP URLs, or raw MQTT payloads.

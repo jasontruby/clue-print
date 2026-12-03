@@ -3,6 +3,8 @@ config/printers.json
 *.backup.json
 .env
 .env.*
+history-backups/
+*.sqlite3*
 
 # Python
 __pycache__/

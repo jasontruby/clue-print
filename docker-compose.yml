@@ -12,8 +12,18 @@ services:
       - FLASK_DEBUG=0
       - PYTHONDONTWRITEBYTECODE=1
       - TZ=America/New_York
+      - HISTORY_DB_PATH=/app/data/history.sqlite3
+      - HISTORY_ACTIVE_SAMPLE_SECONDS=60
+      - HISTORY_IDLE_SAMPLE_SECONDS=300
+      - HISTORY_SAMPLE_RETENTION_DAYS=90
+      - HISTORY_EVENT_RETENTION_DAYS=365
     volumes:
       # Windows: lock NTFS permissions with the script. Linux: chmod 600 the host file.
       - ./config/printers.json:/app/config/printers.json:ro
+      # Use Docker-managed Linux storage so SQLite does not depend on Windows bind-mount locking.
+      - history-data:/app/data
     security_opt:
       - no-new-privileges:true
+
+volumes:
+  history-data:
