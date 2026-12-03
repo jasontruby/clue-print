@@ -1,5 +1,21 @@
 """Integration tests for OPS-01 (29 printers), OPS-02 (no retired), OPS-03 (offline handling)."""
+import json
+from pathlib import Path
+
 from app.status_serializer import sanitize_printer_status
+
+
+def test_example_printer_config_covers_the_full_fleet_with_canary_values():
+    config_path = Path(__file__).parents[1] / "config" / "printers.example.json"
+    printers = json.loads(config_path.read_text(encoding="utf-8"))
+
+    assert len(printers) == 29
+    assert {printer["model"] for printer in printers} == {
+        "P1S", "X1E", "H2D", "H2C", "X2D"
+    }
+    assert all(printer["ip"].startswith("192.0.2.") for printer in printers)
+    assert all(printer["serial"].startswith("DUMMY_SER_") for printer in printers)
+    assert all(printer["access_code"].startswith("DUMMY") for printer in printers)
 
 
 def test_fleet_scale_and_status_counts(mock_29_printers):
