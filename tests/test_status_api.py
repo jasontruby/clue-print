@@ -80,3 +80,27 @@ def test_mqtt_connect_callback_requests_full_status_only_for_p1s(monkeypatch):
             assert json.loads(payload)["pushing"]["command"] == "pushall"
         else:
             client.publish.assert_not_called()
+
+
+def test_main_starts_status_server_without_waiting_for_mqtt_connections(monkeypatch):
+    events = []
+
+    class BackgroundThread:
+        def __init__(self, target, name, daemon):
+            events.append(("thread-created", target, name, daemon))
+
+        def start(self):
+            events.append("mqtt-thread-started")
+
+    monkeypatch.setattr(status_api, "load_config", lambda: [])
+    monkeypatch.setattr(
+        status_api, "install_log_redaction", lambda printers: events.append("redacted")
+    )
+    monkeypatch.setattr(status_api, "Thread", BackgroundThread)
+    monkeypatch.setattr(status_api.app, "run", lambda **kwargs: events.append("api-started"))
+
+    status_api.main()
+
+    assert events[0] == "redacted"
+    assert events[1][0] == "thread-created"
+    assert events[2:] == ["mqtt-thread-started", "api-started"]

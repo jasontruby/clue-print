@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import ssl
-import threading
+from threading import RLock, Thread
 from datetime import datetime, timedelta, timezone
 
 import paho.mqtt.client as mqtt
@@ -22,7 +22,7 @@ CONFIG_FILE = "/app/config/printers.json"
 printer_configs = []
 printer_status = {}
 mqtt_clients = {}
-status_lock = threading.RLock()
+status_lock = RLock()
 
 
 def load_config():
@@ -221,11 +221,13 @@ def connect_printer_mqtt(printer):
         )
 
 
-def initialize_mqtt_connections():
+def initialize_status_api():
     global printer_configs
     printer_configs = load_config()
     install_log_redaction(printer_configs)
 
+
+def connect_configured_printers():
     for printer in printer_configs:
         connect_printer_mqtt(printer)
 
@@ -292,7 +294,12 @@ def get_printer_status(printer_id):
 
 
 def main():
-    initialize_mqtt_connections()
+    initialize_status_api()
+    Thread(
+        target=connect_configured_printers,
+        name="mqtt-connect",
+        daemon=True,
+    ).start()
     app.run(host="0.0.0.0", port=5001, debug=False, threaded=True)
 
 

@@ -98,10 +98,17 @@ jobs:
         run: |
           cp config/printers.example.json config/printers.json
           docker compose up -d --build
-          for i in $(seq 1 15); do
-            curl -sf http://127.0.0.1:8080/ >/dev/null && break
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8080/ >/dev/null && \
+              curl -sf http://127.0.0.1:8080/api/status/printers >/dev/null; then
+              break
+            fi
             sleep 2
           done
+          if ! curl -sf http://127.0.0.1:8080/api/status/printers >/dev/null; then
+            docker compose exec -T bambu-farm-monitor supervisorctl status || true
+            exit 1
+          fi
 
       - name: Run runtime security & leak audit (SEC-02, SEC-03, SEC-04)
         run: python3 scripts/security_audit.py
