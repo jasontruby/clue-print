@@ -1,0 +1,12 @@
+streams: {}
+
+api:
+  listen: "127.0.0.1:1984"
+  origin: "http://127.0.0.1"
+
+webrtc:
+  listen: "127.0.0.1:8555"
+
+log:
+  level: warn
+  format: text
