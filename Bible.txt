@@ -979,6 +979,6 @@ records even though the application redacts configured secrets.
 12. PROJECT CREDIT
 ------------------
 
-This is a hardened fork of neospektra's Bambu Farm Monitor. The
-project also credits Anthony Buonfiglio, Lydia Tuttle, Grok bot,
-and Gemini 4 Neon.
+This is a hardened fork of neospektra's Bambu Farm Monitor by
+jasontruby. The project also credits Anthony Buonfiglio, Lydia
+Tuttle, Grok bot, and Gemini 4 Neon.
