@@ -1,10 +1,9 @@
-// Color schemes and the drawing underlay. Loaded in <head> so the saved
+// Color schemes. Loaded in <head> so the saved
 // scheme applies before first paint. Default leaves the page untouched.
 (function () {
     "use strict";
 
     var SCHEME_KEY = "preferred-scheme";
-    var UNDERLAY_KEY = "preferred-underlay";
     var SCHEMES = [
         "default", "adaptive", "dark", "light", "tokyo-night",
         "cb-dark", "cb-light", "solarized-dark", "solarized-light"
@@ -33,10 +32,6 @@
         return SCHEMES.indexOf(scheme) >= 0 ? scheme : "default";
     }
 
-    function underlayOn() {
-        return read(UNDERLAY_KEY) !== "off";
-    }
-
     function applyScheme(scheme) {
         if (scheme === "default") {
             root.removeAttribute("data-scheme");
@@ -45,7 +40,6 @@
         } else {
             root.setAttribute("data-scheme", scheme);
         }
-        root.setAttribute("data-underlay", underlayOn() ? "on" : "off");
     }
 
     applyScheme(savedScheme());
@@ -65,30 +59,15 @@
 
     document.addEventListener("DOMContentLoaded", function () {
         var select = document.getElementById("scheme-select");
-        var toggle = document.getElementById("underlay-toggle");
-        var checkbox = document.getElementById("underlay-checkbox");
-        if (!select || !toggle || !checkbox) {
+        if (!select) {
             return;
-        }
-
-        function sync() {
-            var scheme = savedScheme();
-            select.value = scheme;
-            // The underlay belongs to the agy schemes; Default has no switch.
-            toggle.hidden = scheme === "default";
-            checkbox.checked = underlayOn();
         }
 
         select.addEventListener("change", function () {
             var scheme = SCHEMES.indexOf(select.value) >= 0 ? select.value : "default";
             write(SCHEME_KEY, scheme);
             applyScheme(scheme);
-            sync();
         });
-        checkbox.addEventListener("change", function () {
-            write(UNDERLAY_KEY, checkbox.checked ? "on" : "off");
-            applyScheme(savedScheme());
-        });
-        sync();
+        select.value = savedScheme();
     });
 }());

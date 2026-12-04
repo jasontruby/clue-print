@@ -29,15 +29,6 @@
     font: inherit;
 }
 
-.display-settings input[type="checkbox"] {
-    width: 18px;
-    height: 18px;
-}
-
-.underlay-toggle[hidden] {
-    display: none;
-}
-
 /* ---------- Scheme tokens ---------- */
 
 :root[data-scheme="dark"] {
@@ -68,7 +59,6 @@
     --cp-offline-line: #9aa0a6;
     --cp-field: #1b1c1e;
     --cp-field-text: #e8eaed;
-    --cp-underlay-filter: none;
 }
 
 /* Colorblind-friendly variants swap green/red for blue/orange so printing
@@ -101,7 +91,6 @@
     --cp-offline-line: #9aa0a6;
     --cp-field: #1b1c1e;
     --cp-field-text: #e8eaed;
-    --cp-underlay-filter: none;
 }
 
 :root[data-scheme="light"] {
@@ -133,7 +122,6 @@
     --cp-field: #ffffff;
     --cp-field-text: #202124;
     /* White line-work would vanish on a light page, so it prints as ink. */
-    --cp-underlay-filter: invert(1);
 }
 
 :root[data-scheme="cb-light"] {
@@ -164,7 +152,6 @@
     --cp-offline-line: #80868b;
     --cp-field: #ffffff;
     --cp-field-text: #202124;
-    --cp-underlay-filter: invert(1);
 }
 
 :root[data-scheme="tokyo-night"] {
@@ -195,7 +182,6 @@
     --cp-offline-line: #787c99;
     --cp-field: #16161e;
     --cp-field-text: #c0caf5;
-    --cp-underlay-filter: none;
 }
 
 :root[data-scheme="solarized-dark"] {
@@ -226,7 +212,6 @@
     --cp-offline-line: #657b83;
     --cp-field: #00212a;
     --cp-field-text: #eee8d5;
-    --cp-underlay-filter: none;
 }
 
 :root[data-scheme="solarized-light"] {
@@ -257,49 +242,6 @@
     --cp-offline-line: #93a1a1;
     --cp-field: #fdf6e3;
     --cp-field-text: #073642;
-    --cp-underlay-filter: invert(1);
-}
-
-/* ---------- Drawing underlay ---------- */
-
-/* Sits just above the page color and below everything else. */
-:root[data-scheme][data-underlay="on"] body::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    background: url("assets/theatre-drawing.svg") center / cover no-repeat;
-    filter: var(--cp-underlay-filter);
-    pointer-events: none;
-}
-
-:root[data-scheme] .container {
-    position: relative;
-    z-index: 1;
-}
-
-/* Text that sits straight on the page gets a page-colored halo so drawing
-   lines never cut through it. Cards and tables are already opaque. */
-:root[data-scheme][data-underlay="on"] .farm-header h1,
-:root[data-scheme][data-underlay="on"] .farm-summary,
-:root[data-scheme][data-underlay="on"] .farm-updated,
-:root[data-scheme][data-underlay="on"] .history-heading,
-:root[data-scheme][data-underlay="on"] .history-subheading,
-:root[data-scheme][data-underlay="on"] .history-health,
-:root[data-scheme][data-underlay="on"] .history-export-actions,
-:root[data-scheme][data-underlay="on"] .history-message,
-:root[data-scheme][data-underlay="on"] .history-pagination,
-:root[data-scheme][data-underlay="on"] .status-banner {
-    text-shadow:
-        0 0 2px var(--cp-bg),
-        0 0 4px var(--cp-bg),
-        0 0 8px var(--cp-bg),
-        0 0 12px var(--cp-bg);
-}
-
-:root[data-scheme][data-underlay="on"] .history-export-actions a,
-:root[data-scheme][data-underlay="on"] .history-pagination button {
-    text-shadow: none;
 }
 
 /* ---------- Scheme overrides ---------- */
