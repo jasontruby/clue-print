@@ -1,1 +1,1 @@
-"""EPD Print Farm Dashboard hardening modules."""
+"""clue-print dashboard hardening modules."""

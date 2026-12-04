@@ -1,6 +1,6 @@
 param(
-    [string]$ConfigPath = "C:\epd-farm-monitor\config\printers.json",
-    [string]$ServiceAccount = "epd-dashboard"
+    [string]$ConfigPath = "C:\clue-print\config\printers.json",
+    [string]$ServiceAccount = "clue-print-dashboard"
 )
 
 if (-not (Test-Path $ConfigPath)) {

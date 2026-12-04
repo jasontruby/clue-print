@@ -1,8 +1,12 @@
+# Fixed project name so the history volume is always clue-print_history-data,
+# whatever folder the project is cloned into.
+name: clue-print
+
 services:
-  bambu-farm-monitor:
+  clue-print:
     image: ghcr.io/jasontruby/clue-print:latest
     build: .
-    container_name: epd-bambu-monitor
+    container_name: clue-print
     restart: unless-stopped
     ports:
       - "8080:8080"

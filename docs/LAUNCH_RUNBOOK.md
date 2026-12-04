@@ -7,7 +7,7 @@
 - [ ] Lydia verified the six `192.168.1.x` printer IPs and *HBK HeatBreak Kid* access code.
 
 ## 2. Beelink Rollout
-1. Sign into the Beelink as the dedicated dashboard account (`epd-dashboard`).
+1. Sign into the Beelink as the dedicated dashboard account (`clue-print-dashboard`).
 2. Pull the pinned release image (`v1.0.0`) from private `ghcr.io`:
    ```powershell
    $env:GHCR_PAT | docker login ghcr.io -u <github-user> --password-stdin
@@ -16,7 +16,7 @@
 3. Copy `config\printers.example.json` to `config\printers.json` and populate every printer locally from the restricted inventory sheet (exclude *Freddie Printz Jr.*).
 4. Lock NTFS permissions (`SEC-05`):
    ```powershell
-   .\scripts\lock_config_acl.ps1 -ConfigPath "C:\epd-farm-monitor\config\printers.json"
+   .\scripts\lock_config_acl.ps1 -ConfigPath "C:\clue-print\config\printers.json"
    ```
 5. Boot in shadow mode:
    ```powershell
