@@ -36,7 +36,7 @@ def normalize(x, peak=0.89):
 
 
 def bell_strike(t, rng, f0, ring):
-    """One clean strike: strong fundamental, few clear overtones, light shimmer."""
+    """One strike: strong fundamental ring with a bright, fast-fading metallic clang."""
     # (ratio, amplitude, decay as a share of ring time)
     partials = [
         (1.00, 1.00, 1.00), (2.00, 0.28, 0.55), (2.76, 0.16, 0.35),
@@ -52,8 +52,15 @@ def bell_strike(t, rng, f0, ring):
         for detune, part in ((0.0, 0.9), (1.2, 0.1)):
             phase = rng.uniform(0, 2 * np.pi)
             y += amp * part * np.exp(-tt / decay) * np.sin(2 * np.pi * (f + detune) * tt + phase)
-    click = rng.standard_normal(len(t)) * np.exp(-tt / 0.002)
-    y += 0.25 * bandpass(click, 3000, 9000)
+    # Clang: bright inharmonic modes of the struck brass that die away quickly.
+    for ratio, amp, decay in ((2.32, 0.30, 0.16), (3.73, 0.24, 0.11), (5.18, 0.18, 0.07),
+                              (6.91, 0.12, 0.05), (8.47, 0.08, 0.035)):
+        for detune in (-3.0, 3.5):
+            y += 0.5 * amp * np.exp(-tt / decay) * np.sin(
+                2 * np.pi * (f0 * ratio + detune) * tt + rng.uniform(0, 2 * np.pi))
+    # Hammer hit: a hard metallic transient.
+    click = rng.standard_normal(len(t)) * np.exp(-tt / 0.004)
+    y += 0.55 * bandpass(click, 2500, 10000)
     attack = np.minimum(1, tt / 0.0008)
     return y * attack * on
 
@@ -62,7 +69,7 @@ def bell(seconds=1.9):
     """Ring bell, struck twice in quick succession; the second strike rings out."""
     rng = np.random.default_rng(7)
     t = np.arange(int(seconds * SR)) / SR
-    f0 = 1120.0
+    f0 = 1257.0
     gap = 0.17
     first = 0.8 * bell_strike(t, rng, f0, ring=0.22)
     # The second strike lands on the still-ringing bell and decays naturally.
