@@ -1,4 +1,4 @@
-name: EPD Farm Monitor CI
+name: Clue-Print CI
 
 on:
   push:
@@ -106,7 +106,7 @@ jobs:
             sleep 2
           done
           if ! curl -sf http://127.0.0.1:8080/api/status/printers >/dev/null; then
-            docker compose exec -T bambu-farm-monitor supervisorctl status || true
+            docker compose exec -T clue-print supervisorctl status || true
             exit 1
           fi
 
@@ -140,5 +140,5 @@ jobs:
         with:
           context: .
           platforms: linux/arm64,linux/arm/v7
-          tags: epd-farm-monitor:ci
-          outputs: type=oci,dest=/tmp/epd-farm-monitor-arm.tar
+          tags: clue-print:ci
+          outputs: type=oci,dest=/tmp/clue-print-arm.tar

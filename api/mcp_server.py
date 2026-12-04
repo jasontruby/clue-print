@@ -9,7 +9,7 @@ history database. Nothing here can write to the database, printers, or config:
   or writes);
 * there is no network listener; the agent launches this process and talks over stdio.
 
-Run inside the container:  docker exec -i epd-bambu-monitor python3 -m api.mcp_server
+Run inside the container:  docker exec -i clue-print python3 -m api.mcp_server
 """
 
 import json

@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 
 BASE_URL = "http://127.0.0.1:8080"
-CONTAINER_NAME = "epd-bambu-monitor"
+CONTAINER_NAME = "clue-print"
 CONFIG_PATH = Path("config/printers.example.json")
 
 BLOCKED_PATHS = [

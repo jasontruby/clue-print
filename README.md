@@ -22,7 +22,7 @@ Ask the system administrator to confirm these items before you
 begin:
 
   - You are signed in to the Beelink using the dedicated Windows
-    account named epd-dashboard.
+    account named clue-print-dashboard.
   - Git for Windows and Docker Desktop are installed.
   - Docker Desktop is running and configured to use its WSL 2
     engine. The Beelink is configured to start Docker Desktop
@@ -43,7 +43,7 @@ network only. Do not expose it to the public internet.
 2. OPEN AND CHECK POWERSHELL
 ----------------------------
 
-Sign in to Windows as epd-dashboard. Open the Start menu, type
+Sign in to Windows as clue-print-dashboard. Open the Start menu, type
 "PowerShell", and open Windows PowerShell.
 
 Check that the required programs are available by entering:
@@ -63,11 +63,11 @@ unless authorized.
 3. GET THE PROJECT FILES
 ------------------------
 
-The standard installation folder is C:\epd-farm-monitor. If that
+The standard installation folder is C:\clue-print. If that
 folder does not already contain the project, clone it once:
 
   Set-Location C:\
-  git clone https://github.com/jasontruby/clue-print.git C:\epd-farm-monitor
+  git clone https://github.com/jasontruby/clue-print.git C:\clue-print
 
 If GitHub asks you to sign in, use the approved Git Credential
 Manager sign-in. Never put a password or access token in a command.
@@ -75,7 +75,7 @@ If the folder already contains the project, do not clone it again.
 
 Move into the project folder:
 
-  Set-Location C:\epd-farm-monitor
+  Set-Location C:\clue-print
 
 The Docker Compose file can build the image from the project files
 or pull the published multi-architecture image from GitHub
@@ -89,7 +89,7 @@ available; this avoids doing the build work on the Pi.
 The real printer information must stay in a private file on the
 Beelink. The file path is:
 
-  C:\epd-farm-monitor\config\printers.json
+  C:\clue-print\config\printers.json
 
 It is not built into the Docker image. Docker Compose passes this
 host file into the container as /app/config/printers.json, and the
@@ -104,7 +104,7 @@ reads the file inside the container. "ro" means read-only.
 
 Create your private copy of the example and open it in Notepad:
 
-  Set-Location C:\epd-farm-monitor
+  Set-Location C:\clue-print
   Copy-Item .\config\printers.example.json .\config\printers.json
   notepad .\config\printers.json
 
@@ -170,9 +170,9 @@ the printer details are correct.
 
 Restrict access to the private file:
 
-  .\scripts\lock_config_acl.ps1 -ConfigPath "C:\epd-farm-monitor\config\printers.json"
+  .\scripts\lock_config_acl.ps1 -ConfigPath "C:\clue-print\config\printers.json"
 
-The script is intended for the dedicated epd-dashboard account.
+The script is intended for the dedicated clue-print-dashboard account.
 If it reports an error, stop and ask the administrator for help.
 Do not weaken the file permissions to get past the error.
 
@@ -185,7 +185,7 @@ or upload real printer serials or access codes.
 
 Make sure PowerShell is in the project folder:
 
-  Set-Location C:\epd-farm-monitor
+  Set-Location C:\clue-print
 
 Build the Docker image and start the dashboard:
 
@@ -200,7 +200,7 @@ Then check the container:
 
   docker compose ps
 
-The bambu-farm-monitor service should show as running. If it is
+The clue-print service should show as running. If it is
 not running, see the Troubleshooting section.
 
 Changing only printers.json does not require rebuilding the image.
@@ -252,7 +252,7 @@ configuration APIs, camera streams, or printer-control features.
 When a printer's details change, edit the existing private file.
 Do not copy the example over it:
 
-  Set-Location C:\epd-farm-monitor
+  Set-Location C:\clue-print
   notepad .\config\printers.json
 
 Make the change, save the file, and close Notepad. Run the JSON
@@ -264,8 +264,8 @@ check again:
 If the check reports an error, correct the file before continuing.
 Then reapply the file permissions and restart the service:
 
-  .\scripts\lock_config_acl.ps1 -ConfigPath "C:\epd-farm-monitor\config\printers.json"
-  docker compose restart bambu-farm-monitor
+  .\scripts\lock_config_acl.ps1 -ConfigPath "C:\clue-print\config\printers.json"
+  docker compose restart clue-print
   docker compose ps
 
 The container reads the config when it starts. Restarting makes it
@@ -277,17 +277,17 @@ or change the Docker image.
 
 To stop the dashboard without deleting its configuration:
 
-  Set-Location C:\epd-farm-monitor
+  Set-Location C:\clue-print
   docker compose down
 
 To start it again later:
 
-  Set-Location C:\epd-farm-monitor
+  Set-Location C:\clue-print
   docker compose up -d
 
 To restart a running service:
 
-  docker compose restart bambu-farm-monitor
+  docker compose restart clue-print
 
 To see whether the container is running:
 
@@ -295,7 +295,7 @@ To see whether the container is running:
 
 To read recent service messages:
 
-  docker compose logs --tail=100 bambu-farm-monitor
+  docker compose logs --tail=100 clue-print
 
 Keep logs private. Do not copy them into chat or email, even though
 the application is designed to redact sensitive values.
@@ -303,7 +303,7 @@ the application is designed to redact sensitive values.
 If the page does not load:
 
   1. Confirm Docker Desktop is open and running.
-  2. Run "docker compose ps" from C:\epd-farm-monitor.
+  2. Run "docker compose ps" from C:\clue-print.
   3. If the service is stopped, check the recent logs above.
   4. Check that the host port test for 8080 succeeds.
   5. Ask the network administrator to confirm the Beelink firewall
@@ -328,6 +328,39 @@ Never open TCP port 990. Never publish port 1984. Do not expose the
 dashboard to the public internet or put real printer details in
 source control.
 
+Moving an older installation to C:\clue-print
+
+Installations made before the clue-print rename live in
+C:\epd-farm-monitor and keep their history in a Docker volume
+named epd-farm-monitor_history-data. The project now always uses
+C:\clue-print, the clue-print container, and the
+clue-print_history-data volume. Move once, in this order, so no
+history is lost:
+
+  Set-Location C:\epd-farm-monitor
+  docker compose down
+  Set-Location C:\
+  Move-Item C:\epd-farm-monitor C:\clue-print
+  Set-Location C:\clue-print
+  git pull
+  docker volume create clue-print_history-data
+  docker run --rm --entrypoint sh -v epd-farm-monitor_history-data:/from:ro -v clue-print_history-data:/to ghcr.io/jasontruby/clue-print:latest -c "cp -a /from/. /to/"
+  docker compose up -d --build
+
+Run "docker compose down" before "git pull"; the old Compose
+file is needed to stop the old container. Then confirm history
+is present (section 11, OPEN AND SEARCH HISTORY) and reapply the
+config ACL with the new path. If the dedicated Windows account
+still has its old name, pass it with -ServiceAccount:
+
+  .\scripts\lock_config_acl.ps1 -ConfigPath "C:\clue-print\config\printers.json" -ServiceAccount "<existing account>"
+
+After history is confirmed, the old volume can be removed:
+
+  docker volume rm epd-farm-monitor_history-data
+
+A Raspberry Pi installed in ~/clue-print already uses the
+clue-print_history-data volume and needs no move.
 10. RASPBERRY PI INSTALLATION
 -----------------------------
 
@@ -659,7 +692,7 @@ published. If only printers.json changed, do not rebuild or pull
 an image. Recheck permissions and restart instead:
 
   chmod 600 config/printers.json
-  sudo docker compose restart bambu-farm-monitor
+  sudo docker compose restart clue-print
   sudo docker compose ps
 
 To stop the service without deleting its config:
@@ -691,7 +724,7 @@ If the dashboard does not open:
   - Run "sudo docker compose ps".
   - Read recent service messages with:
 
-      sudo docker compose logs --tail=100 bambu-farm-monitor
+      sudo docker compose logs --tail=100 clue-print
 
   - Check that Docker is running with "sudo systemctl status
     docker".
@@ -762,15 +795,15 @@ On the Windows Beelink:
 1. Open PowerShell and go to the folder containing
    docker-compose.yml:
 
-     Set-Location C:\epd-farm-monitor
+     Set-Location C:\clue-print
 
    If your project is in a different folder, use that folder
    instead.
 
 2. The Compose file creates a persistent Docker-managed volume
-   named `history-data` automatically. The actual Docker volume
-   name includes the Compose project name. Do not remove the
-   volume when updating the source code.
+   named `clue-print_history-data` automatically. The name is
+   fixed, so it stays the same even if the project folder moves.
+   Do not remove the volume when updating the source code.
 
 3. Rebuild and start the service so the database is initialized:
 
@@ -972,7 +1005,7 @@ On the Windows Beelink:
      Google Drive.
   2. Open PowerShell and go to the repository folder:
 
-       Set-Location C:\epd-farm-monitor
+       Set-Location C:\clue-print
 
   3. Create a separate Python environment for the optional
      uploader and install its Google Drive library:
@@ -1087,11 +1120,11 @@ checks the backup's integrity.
 
 On Windows PowerShell:
 
-     Set-Location C:\epd-farm-monitor
+     Set-Location C:\clue-print
      New-Item -ItemType Directory -Force .\history-backups
      $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-     docker compose exec -T bambu-farm-monitor python3 -m app.history_store backup "/app/data/backups/history-$stamp.sqlite3"
-     docker compose cp "bambu-farm-monitor:/app/data/backups/history-$stamp.sqlite3" ".\history-backups\"
+     docker compose exec -T clue-print python3 -m app.history_store backup "/app/data/backups/history-$stamp.sqlite3"
+     docker compose cp "clue-print:/app/data/backups/history-$stamp.sqlite3" ".\history-backups\"
      Get-ChildItem .\history-backups
 
 On a Raspberry Pi:
@@ -1099,8 +1132,8 @@ On a Raspberry Pi:
      cd ~/clue-print
      mkdir -p history-backups
      STAMP=$(date -u +%Y%m%d-%H%M%S)
-     sudo docker compose exec -T bambu-farm-monitor python3 -m app.history_store backup "/app/data/backups/history-$STAMP.sqlite3"
-     sudo docker compose cp "bambu-farm-monitor:/app/data/backups/history-$STAMP.sqlite3" ./history-backups/
+     sudo docker compose exec -T clue-print python3 -m app.history_store backup "/app/data/backups/history-$STAMP.sqlite3"
+     sudo docker compose cp "clue-print:/app/data/backups/history-$STAMP.sqlite3" ./history-backups/
      ls -lh ./history-backups
 
 Copy a completed backup to a separate, approved storage location
@@ -1120,22 +1153,22 @@ Stop the service before replacing the live database.
 
 On Windows PowerShell:
 
-     Set-Location C:\epd-farm-monitor
-     docker compose cp ".\history-backups\history-YYYYMMDD-HHMMSS.sqlite3" "bambu-farm-monitor:/app/data/restore.sqlite3"
-     docker compose stop bambu-farm-monitor
-     docker compose run --rm --no-deps bambu-farm-monitor python3 -m app.history_store restore /app/data/restore.sqlite3
+     Set-Location C:\clue-print
+     docker compose cp ".\history-backups\history-YYYYMMDD-HHMMSS.sqlite3" "clue-print:/app/data/restore.sqlite3"
+     docker compose stop clue-print
+     docker compose run --rm --no-deps clue-print python3 -m app.history_store restore /app/data/restore.sqlite3
      docker compose up -d
-     docker compose exec -T bambu-farm-monitor rm -f /app/data/restore.sqlite3
+     docker compose exec -T clue-print rm -f /app/data/restore.sqlite3
      Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/status/history/health"
 
 On a Raspberry Pi:
 
      cd ~/clue-print
-     sudo docker compose cp ./history-backups/history-YYYYMMDD-HHMMSS.sqlite3 bambu-farm-monitor:/app/data/restore.sqlite3
-     sudo docker compose stop bambu-farm-monitor
-     sudo docker compose run --rm --no-deps bambu-farm-monitor python3 -m app.history_store restore /app/data/restore.sqlite3
+     sudo docker compose cp ./history-backups/history-YYYYMMDD-HHMMSS.sqlite3 clue-print:/app/data/restore.sqlite3
+     sudo docker compose stop clue-print
+     sudo docker compose run --rm --no-deps clue-print python3 -m app.history_store restore /app/data/restore.sqlite3
      sudo docker compose up -d
-     sudo docker compose exec -T bambu-farm-monitor rm -f /app/data/restore.sqlite3
+     sudo docker compose exec -T clue-print rm -f /app/data/restore.sqlite3
      curl -fsS http://127.0.0.1:8080/api/status/history/health
 
 If the health check does not report `available: true`, check the
@@ -1155,8 +1188,8 @@ If the health check fails:
 
   - Read recent service logs:
 
-      Windows: docker compose logs --tail=100 bambu-farm-monitor
-      Raspberry Pi: sudo docker compose logs --tail=100 bambu-farm-monitor
+      Windows: docker compose logs --tail=100 clue-print
+      Raspberry Pi: sudo docker compose logs --tail=100 clue-print
 
   - Check that the Docker-managed history volume is present and
     the Docker host has free disk space.
@@ -1371,7 +1404,7 @@ COMMANDS
 --------
 
 Run host commands from the project folder containing
-`docker-compose.yml` (`C:\epd-farm-monitor` on Windows or
+`docker-compose.yml` (`C:\clue-print` on Windows or
 `~/clue-print` on Raspberry Pi). On Raspberry Pi, prefix
 `docker compose` commands with `sudo` unless configured
 otherwise. On Windows, run the Python commands below with `py`
@@ -1398,13 +1431,13 @@ if `docker-compose.yml` environment variables changed:
 Restart the running service (dashboard host). Reloads
 `./config/printers.json` without rebuilding the image:
 
-     docker compose restart bambu-farm-monitor
+     docker compose restart clue-print
 
 Stop the service (dashboard host). Stops the container
 without removing it or its volumes (required before a history
 restore):
 
-     docker compose stop bambu-farm-monitor
+     docker compose stop clue-print
 
 Stop and remove the container (dashboard host). Preserves
 the host config and `history-data` Docker volume. Never pass
@@ -1416,7 +1449,7 @@ Check container status and logs (dashboard host). Shows
 service state or the last 100 log lines (keep logs private):
 
      docker compose ps
-     docker compose logs --tail=100 bambu-farm-monitor
+     docker compose logs --tail=100 clue-print
 
 Lock printer config NTFS permissions (dashboard host,
 Windows PowerShell). Removes inherited ACLs on `printers.json`
@@ -1424,7 +1457,7 @@ and grants read-only access to the service account plus full
 control to `NT AUTHORITY\SYSTEM` (CONSTRAINTS SEC-05). Both
 parameters default to the values shown:
 
-     .\scripts\lock_config_acl.ps1 -ConfigPath "C:\epd-farm-monitor\config\printers.json" -ServiceAccount "epd-dashboard"
+     .\scripts\lock_config_acl.ps1 -ConfigPath "C:\clue-print\config\printers.json" -ServiceAccount "clue-print-dashboard"
 
 Validate printer config JSON (dashboard host). Checks
 syntax without verifying printer credentials.
@@ -1443,19 +1476,19 @@ inside the running container, invoked from the dashboard host).
 Creates a WAL-consistent SQLite backup, verifies schema version
 and `PRAGMA integrity_check`, and copies it to the host:
 
-     docker compose exec -T bambu-farm-monitor python3 -m app.history_store backup /app/data/backups/history-<stamp>.sqlite3
-     docker compose cp bambu-farm-monitor:/app/data/backups/history-<stamp>.sqlite3 ./history-backups/
+     docker compose exec -T clue-print python3 -m app.history_store backup /app/data/backups/history-<stamp>.sqlite3
+     docker compose cp clue-print:/app/data/backups/history-<stamp>.sqlite3 ./history-backups/
 
 Restore a history backup (runs `app.history_store` in a
 one-off container while the service is stopped, invoked from
 the dashboard host). Validates the backup before atomically
 replacing the live database and removing old WAL/SHM sidecars:
 
-     docker compose cp ./history-backups/history-<stamp>.sqlite3 bambu-farm-monitor:/app/data/restore.sqlite3
-     docker compose stop bambu-farm-monitor
-     docker compose run --rm --no-deps bambu-farm-monitor python3 -m app.history_store restore /app/data/restore.sqlite3
+     docker compose cp ./history-backups/history-<stamp>.sqlite3 clue-print:/app/data/restore.sqlite3
+     docker compose stop clue-print
+     docker compose run --rm --no-deps clue-print python3 -m app.history_store restore /app/data/restore.sqlite3
      docker compose up -d
-     docker compose exec -T bambu-farm-monitor rm -f /app/data/restore.sqlite3
+     docker compose exec -T clue-print rm -f /app/data/restore.sqlite3
 
 Manually upload a history CSV to Google Drive (dashboard
 host only, using a separate host Python virtual environment
@@ -1500,7 +1533,7 @@ with `# APPROVED:P1S_PUSHALL`):
      python3 scripts/check_readonly_mqtt.py
 
 Run runtime security audit (dashboard host or developer
-machine against a local running `epd-bambu-monitor` container
+machine against a local running `clue-print` container
 on `http://127.0.0.1:8080`). Verifies SEC-02, SEC-03, and
 SEC-04: blocked routes return 403/404/405, host port 1984 is
 closed, and canary secrets from `config/printers.example.json`
@@ -1537,14 +1570,14 @@ settings pages or configuration write APIs exist (CONSTRAINTS
 SEC-03 and SEC-05).
 
 Printer configuration file. Printer definitions live on the
-host at `./config/printers.json` (`C:\epd-farm-monitor\config\
+host at `./config/printers.json` (`C:\clue-print\config\
 printers.json` on Windows; `~/clue-print/config/printers.json`
 on Raspberry Pi). Docker Compose mounts this file read-only
 into the container at `/app/config/printers.json:ro`.
 
 Only authorized administrators or operators using the dedicated
 host account may edit `printers.json`. On Windows, NTFS ACLs
-restrict the file to `epd-dashboard` (read-only) and
+restrict the file to `clue-print-dashboard` (read-only) and
 `NT AUTHORITY\SYSTEM` (full control) via
 `scripts/lock_config_acl.ps1`. On Raspberry Pi, keep permissions
 at `chmod 600`.
@@ -1610,7 +1643,7 @@ Restarting after changes.
 
 - After editing `config/printers.json`: validate JSON syntax,
   reapply permissions (`lock_config_acl.ps1` or `chmod 600`),
-  and run `docker compose restart bambu-farm-monitor`.
+  and run `docker compose restart clue-print`.
 - After editing `docker-compose.yml` environment variables: run
   `docker compose up -d`.
 - After pulling or changing application code or `Dockerfile`:
@@ -1748,7 +1781,7 @@ Tools:
 Check it by hand. This should print one line of JSON naming
 the clue-print server:
 
-     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' | docker exec -i epd-bambu-monitor python3 -m api.mcp_server
+     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' | docker exec -i clue-print python3 -m api.mcp_server
 
 Add it to an agent. Most MCP clients accept this entry (VS Code
 uses a top-level `servers` key instead of `mcpServers`):
@@ -1757,7 +1790,7 @@ uses a top-level `servers` key instead of `mcpServers`):
        "mcpServers": {
          "clue-print": {
            "command": "docker",
-           "args": ["exec", "-i", "epd-bambu-monitor",
+           "args": ["exec", "-i", "clue-print",
                     "python3", "-m", "api.mcp_server"]
          }
        }
