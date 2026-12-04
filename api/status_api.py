@@ -105,24 +105,29 @@ def load_config():
 
 
 def parse_bambu_status(payload):
-    """Convert a Bambu MQTT report into the telemetry used by the dashboard."""
+    """Convert a Bambu MQTT report into the telemetry used by the dashboard.
+
+    X1/H2-series printers send partial (delta) reports between full ones, so a
+    field missing from the report is returned as None rather than a default.
+    """
     try:
         data = json.loads(payload)
         print_data = data.get("print", {})
         if not isinstance(print_data, dict):
             return None
 
-        state = str(print_data.get("gcode_state", "unknown"))
+        state = print_data.get("gcode_state")
+        state = str(state) if state is not None else None
         status = {
             "connected": True,
-            "printing": state.upper() in ("RUNNING", "PAUSE"),
-            "bed_temp": print_data.get("bed_temper", 0),
-            "bed_target": print_data.get("bed_target_temper", 0),
-            "nozzle_temp": print_data.get("nozzle_temper", 0),
-            "nozzle_target": print_data.get("nozzle_target_temper", 0),
-            "print_progress": print_data.get("mc_percent", 0),
-            "print_time_remaining": print_data.get("mc_remaining_time", 0),
-            "print_file": print_data.get("gcode_file", ""),
+            "printing": bool(state) and state.upper() in ("RUNNING", "PAUSE"),
+            "bed_temp": print_data.get("bed_temper"),
+            "bed_target": print_data.get("bed_target_temper"),
+            "nozzle_temp": print_data.get("nozzle_temper"),
+            "nozzle_target": print_data.get("nozzle_target_temper"),
+            "print_progress": print_data.get("mc_percent"),
+            "print_time_remaining": print_data.get("mc_remaining_time"),
+            "print_file": print_data.get("gcode_file"),
             "print_status": state,
             "ams": [],
         }
@@ -185,25 +190,24 @@ def on_message(client, userdata, message):
 
     with status_lock:
         current = printer_status[printer_id]
-        current.update({
-            "connected": True,
-            "bed_temp": status["bed_temp"],
-            "bed_target": status["bed_target"],
-            "nozzle_temp": status["nozzle_temp"],
-            "nozzle_target": status["nozzle_target"],
-            "last_updated": datetime.now(timezone.utc),
-        })
+        current["connected"] = True
+        current["last_updated"] = datetime.now(timezone.utc)
+        # Merge only the fields present in this report; partial reports must not zero the rest.
+        for key in (
+            "bed_temp", "bed_target", "nozzle_temp", "nozzle_target",
+            "print_progress", "print_time_remaining",
+        ):
+            if status[key] is not None:
+                current[key] = status[key]
 
-        new_state = status["print_status"].upper()
+        new_state = (status["print_status"] or "").upper()
         if status["print_file"] or new_state in (
             "RUNNING", "PAUSE", "IDLE", "FINISH", "FAILED"
         ):
-            current.update({
-                "print_progress": status["print_progress"],
-                "print_time_remaining": status["print_time_remaining"],
-                "print_file": status["print_file"],
-                "print_status": status["print_status"],
-            })
+            if status["print_file"] is not None:
+                current["print_file"] = status["print_file"]
+            if status["print_status"] is not None:
+                current["print_status"] = status["print_status"]
         if status["ams"]:
             current["ams"] = status["ams"]
     record_history(printer_id)

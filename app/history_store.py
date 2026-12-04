@@ -201,7 +201,8 @@ class HistoryStore:
         self._last_error = None
         self._last_cleanup = None
         self._last_recorded_at = None
-
+        self._written_updates = 0
+        self._skipped_writes = 0
     def start(self):
         if self._started:
             return self.healthy
@@ -245,6 +246,8 @@ class HistoryStore:
         with self._state_lock:
             last_recorded = self._last_recorded_at
             last_error = self._last_error
+            written = self._written_updates
+            skipped = self._skipped_writes
         last_cleanup = self._last_cleanup
         since_recorded = (
             max(0, int((_utc_now() - last_recorded).total_seconds())) if last_recorded else None
@@ -258,6 +261,8 @@ class HistoryStore:
             "last_cleanup_at": last_cleanup.isoformat(timespec="seconds") if last_cleanup else None,
             "sample_retention_days": self.sample_retention_days,
             "event_retention_days": self.event_retention_days,
+            "updates_written": written,
+            "updates_unchanged": skipped,
         }
 
     def submit(self, snapshot):
@@ -533,6 +538,22 @@ class HistoryStore:
                 or (_timestamp(observed_at) - last_sample_at).total_seconds() >= interval
             )
 
+            # Printers report about once a second; most reports only move temperatures,
+            # which are captured by the rate-limited samples. Skip the write entirely
+            # when nothing durable changed, so the disk is not rewritten every second.
+            if (
+                not events
+                and not sample_due
+                and active_run_id == previous_run_id
+                and previous["printer_name"] == printer_name
+                and previous["model"] == model
+                and previous["job_name"] == job_name
+                and previous["progress_pct"] == progress
+            ):
+                with self._state_lock:
+                    self._skipped_writes += 1
+                return
+
             for event_type in dict.fromkeys(events):
                 connection.execute(
                     "INSERT INTO printer_events "
@@ -586,6 +607,8 @@ class HistoryStore:
                     active_run_id,
                 ),
             )
+            with self._state_lock:
+                self._written_updates += 1
             self._prune(connection, _timestamp(observed_at))
 
     @staticmethod

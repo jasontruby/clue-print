@@ -15,6 +15,25 @@ The dashboard displays printer status. It is not a printer-control
 tool. Do not use it to change printer settings, start jobs, or send
 commands to printers.
 
+Screenshots
+-----------
+
+Live status, shown with simulated printer data:
+
+![Live printer status](docs/screenshots/live-printers.png)
+
+Print history, read from the history database:
+
+![Print history](docs/screenshots/history-database.png)
+
+The nine color schemes, chosen at the bottom of the page:
+
+![Color schemes](docs/screenshots/color-schemes.png)
+
+The read-only MCP connector tools for AI agents:
+
+![MCP connector tools](docs/screenshots/mcp-controls.png)
+
 1. WHAT YOU NEED BEFORE STARTING
 -------------------------------
 
