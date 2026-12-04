@@ -204,6 +204,10 @@ def _authorizer(action, arg1, arg2, db_name, trigger):
         if (arg1 or "").lower() == "table_info" and arg2 is not None:
             return sqlite3.SQLITE_OK
         return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_UPDATE and (arg1 or "").lower() == "sqlite_master" and trigger is None:
+        # SQLite < 3.4x reports an internal sqlite_master check while preparing
+        # pragma_table_info. Real writes still fail: mode=ro and query_only are set.
+        return sqlite3.SQLITE_OK
     if action not in _ALLOWED_ACTIONS:
         return sqlite3.SQLITE_DENY
     if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() == "load_extension":

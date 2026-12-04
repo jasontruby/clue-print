@@ -1802,6 +1802,14 @@ SSH: use `ssh` as the command and put `pi@<pi-address>` before
 the dashboard is still starting, `get_alert_states` reports
 that the status API is unreachable.
 
+Agent setup and example tasks. docs/AGENT_TASKS.md has setup
+commands for Grok Build, Gemini CLI, Claude, and Codex, plus
+14 tested example prompts and queries: shift handoffs, failure
+rates, flaky connections, utilization, temperature anomalies,
+and job lookups. Cloud-hosted bots (the xAI API's remote MCP
+tools and ChatGPT web connectors) can only reach servers on the
+internet. Do not publish this connector to make them work.
+
 Environment variables (already set inside the container):
 - `CLUE_PRINT_STATUS_URL`: status API base URL. Default
   `http://127.0.0.1:5001`.

@@ -131,6 +131,7 @@ def test_select_queries_and_alert_events_read_history(history_db):
     "ATTACH DATABASE ':memory:' AS other",
     "SELECT load_extension('x')",
     "SELECT 1; DELETE FROM printer_events",
+    "UPDATE sqlite_master SET sql = 'x' WHERE name = 'print_runs'",
 ])
 def test_database_rejects_anything_but_reads(history_db, sql):
     before = history_db.read_bytes()
@@ -139,6 +140,13 @@ def test_database_rejects_anything_but_reads(history_db, sql):
     assert history_db.read_bytes() == before
     with closing(sqlite3.connect(history_db)) as connection:
         assert connection.execute("SELECT count(*) FROM printer_events").fetchone()[0] > 0
+
+
+def test_authorizer_allows_only_the_internal_schema_check():
+    # Older SQLite (e.g. 3.40 in the image) reports this while preparing pragma_table_info.
+    assert mcp_server._authorizer(sqlite3.SQLITE_UPDATE, "sqlite_master", "sql", "main", None) == sqlite3.SQLITE_OK
+    assert mcp_server._authorizer(sqlite3.SQLITE_UPDATE, "print_runs", "outcome", "main", None) == sqlite3.SQLITE_DENY
+    assert mcp_server._authorizer(sqlite3.SQLITE_PRAGMA, "writable_schema", None, None, None) == sqlite3.SQLITE_DENY
 
 
 def test_invalid_arguments_are_rejected(history_db):
