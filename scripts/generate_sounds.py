@@ -1,7 +1,7 @@
 """Generate the dashboard notification sounds from pure synthesis (no samples).
 
 Usage:  py scripts/generate_sounds.py
-Writes: www/assets/sounds/bell.mp3   single boxing/wrestling ring bell strike
+Writes: www/assets/sounds/bell.mp3   boxing/wrestling ring bell, double strike
         www/assets/sounds/cheer.mp3  wildly cheering crowd (print completions)
 
 Both are under 2 seconds, 44.1 kHz MP3 (bell mono, crowd stereo). Needs numpy, scipy and
@@ -35,28 +35,39 @@ def normalize(x, peak=0.89):
     return x * (peak / np.max(np.abs(x)))
 
 
-def bell(seconds=1.9):
-    """One strike of a ring bell: bright inharmonic partials, long ring, hard clang."""
-    rng = np.random.default_rng(7)
-    t = np.arange(int(seconds * SR)) / SR
-    f0 = 1046.0
-    # (ratio, amplitude, decay seconds) for a small brass gong-style bell.
+def bell_strike(t, rng, f0, ring):
+    """One clean strike: strong fundamental, few clear overtones, light shimmer."""
+    # (ratio, amplitude, decay as a share of ring time)
     partials = [
-        (0.50, 0.30, 1.6), (1.00, 1.00, 1.3), (1.19, 0.45, 1.0), (1.50, 0.35, 0.9),
-        (2.00, 0.55, 0.7), (2.51, 0.30, 0.45), (2.98, 0.22, 0.35), (4.07, 0.16, 0.22),
-        (5.43, 0.10, 0.12), (6.79, 0.07, 0.08),
+        (1.00, 1.00, 1.00), (2.00, 0.28, 0.55), (2.76, 0.16, 0.35),
+        (3.00, 0.10, 0.30), (4.20, 0.06, 0.18), (5.40, 0.04, 0.10),
     ]
     y = np.zeros_like(t)
-    for ratio, amp, decay in partials:
+    on = t >= 0
+    tt = np.where(on, t, 0)
+    for ratio, amp, share in partials:
         f = f0 * ratio
-        # Two slightly detuned modes per partial give the bell its shimmer.
-        for detune, share in ((-0.9, 0.55), (1.1, 0.45)):
+        decay = ring * share
+        # A faint second mode adds a slow shimmer without muddying the tone.
+        for detune, part in ((0.0, 0.9), (1.2, 0.1)):
             phase = rng.uniform(0, 2 * np.pi)
-            y += amp * share * np.exp(-t / decay) * np.sin(2 * np.pi * (f + detune) * t + phase)
-    # Hammer clang: a short, bright noise burst.
-    click = rng.standard_normal(len(t)) * np.exp(-t / 0.006)
-    y += 0.6 * bandpass(click, 2500, 9000)
-    return normalize(fade(y, 0.001, 0.35))
+            y += amp * part * np.exp(-tt / decay) * np.sin(2 * np.pi * (f + detune) * tt + phase)
+    click = rng.standard_normal(len(t)) * np.exp(-tt / 0.002)
+    y += 0.25 * bandpass(click, 3000, 9000)
+    attack = np.minimum(1, tt / 0.0008)
+    return y * attack * on
+
+
+def bell(seconds=1.9):
+    """Ring bell, struck twice in quick succession; the second strike rings out."""
+    rng = np.random.default_rng(7)
+    t = np.arange(int(seconds * SR)) / SR
+    f0 = 1120.0
+    gap = 0.17
+    first = 0.8 * bell_strike(t, rng, f0, ring=0.22)
+    # The second strike lands on the still-ringing bell and decays naturally.
+    second = bell_strike(t - gap, rng, f0, ring=0.9)
+    return normalize(fade(first + second, 0.0005, 0.3))
 
 
 def formant_bank(x, formants, gain=1.0):
