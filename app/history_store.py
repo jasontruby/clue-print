@@ -172,6 +172,12 @@ def restore_database(backup_path, target_path):
     os.replace(temporary, target)
 
 
+def job_name_pattern(query):
+    """Build a partial-match LIKE pattern; `*` matches any text and `?` one character."""
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return "%" + escaped.replace("*", "%").replace("?", "_") + "%"
+
+
 class HistoryStore:
     def __init__(
         self,
@@ -194,6 +200,7 @@ class HistoryStore:
         self._started = False
         self._last_error = None
         self._last_cleanup = None
+        self._last_recorded_at = None
 
     def start(self):
         if self._started:
@@ -234,9 +241,23 @@ class HistoryStore:
             return self._last_error
 
     def health(self):
+        """Operator-facing status; error text is always one of this module's fixed messages."""
+        with self._state_lock:
+            last_recorded = self._last_recorded_at
+            last_error = self._last_error
+        last_cleanup = self._last_cleanup
+        since_recorded = (
+            max(0, int((_utc_now() - last_recorded).total_seconds())) if last_recorded else None
+        )
         return {
             "available": self.healthy,
             "queued": self._queue.qsize(),
+            "error": last_error,
+            "last_recorded_at": last_recorded.isoformat(timespec="seconds") if last_recorded else None,
+            "seconds_since_recorded": since_recorded,
+            "last_cleanup_at": last_cleanup.isoformat(timespec="seconds") if last_cleanup else None,
+            "sample_retention_days": self.sample_retention_days,
+            "event_retention_days": self.event_retention_days,
         }
 
     def submit(self, snapshot):
@@ -281,7 +302,7 @@ class HistoryStore:
             params.append(outcome)
         if query:
             clauses.append("job_name LIKE ? ESCAPE '\\'")
-            params.append("%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+            params.append(job_name_pattern(query))
         if start_at:
             clauses.append("started_at >= ?")
             params.append(start_at)
@@ -343,7 +364,7 @@ class HistoryStore:
             params.append(state)
         if query:
             clauses.append("job_name LIKE ? ESCAPE '\\'")
-            params.append("%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+            params.append(job_name_pattern(query))
         if start_at:
             clauses.append("occurred_at >= ?")
             params.append(start_at)
@@ -398,6 +419,7 @@ class HistoryStore:
                     self._record(connection, snapshot, observed_at)
                     with self._state_lock:
                         self._last_error = None
+                        self._last_recorded_at = _utc_now()
                 except sqlite3.Error as error:
                     self._set_error("History database write failed")
                     logger.error("History database write failed (%s)", type(error).__name__)

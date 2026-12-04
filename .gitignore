@@ -1,6 +1,9 @@
 # Local secrets & backups (SEC-02, SEC-05)
 config/printers.json
 *.backup.json
+secrets/
+google-drive-service-account.json
+service-account*.json
 .env
 .env.*
 history-backups/

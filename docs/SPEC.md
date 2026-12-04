@@ -6,8 +6,8 @@ Build and deploy a live, read-only status dashboard with a searchable historical
 Stage 1 forks `neospektra/bambu-farm-monitor` (v3.4.0, commit `255880c`) and hardens it for read-only shop deployment.
 
 ## 2. Scope & Boundaries
-* **In Scope:** Farm summary header, 29-printer status grid (online/offline, state, active job, progress, ETA, temps, AMS colors), searchable job/event history with local persistent storage, live alerts feed, security hardening, multi-subnet LAN MQTT (`192.168.1.x`, `192.168.2.x`, `192.168.6.x`), and Anthony-approved info-only P1S `pushall`.
-* **Out of Scope (Stage 2):** Asana & 3D Print Database queues, weekly print-hour capacity math, automated scheduling ("3D Print Bot"), printer control commands, and retired hardware (*Freddie Printz Jr.*).
+* **In Scope:** Farm summary header, 29-printer status grid (online/offline, state, active job, progress, ETA, temps, AMS colors), searchable job/event history with local persistent storage and filtered spreadsheet-friendly CSV exports, optional operator-initiated CSV upload to a preconfigured Google Workspace Shared Drive, live alerts feed, security hardening, multi-subnet LAN MQTT (`192.168.1.x`, `192.168.2.x`, `192.168.6.x`), and Anthony-approved info-only P1S `pushall`.
+* **Out of Scope (Stage 2):** Asana & 3D Print Database queues, weekly print-hour capacity math, automated scheduling/sync, Drive sharing-permission changes, printer control commands, and retired hardware (*Freddie Printz Jr.*).
 
 ## 3. Acceptance Criteria (Definition of Done)
 - [ ] Private fork builds cleanly and passes `scripts/check_readonly_mqtt.py` (at most 1 approved P1S `pushall` call).
@@ -18,4 +18,6 @@ Stage 1 forks `neospektra/bambu-farm-monitor` (v3.4.0, commit `255880c`) and har
 - [ ] UI renders all 29 tiles cleanly at 1920x1080 on the shop TV without horizontal overflow.
 - [ ] Sanitized print runs, lifecycle events, and rate-limited telemetry samples persist in a host-mounted SQLite database across container rebuilds and restarts.
 - [ ] History is searchable by printer, date range, outcome/state, and job name through GET-only APIs and a dashboard History view.
+- [ ] Filtered run and event exports download as spreadsheet-friendly CSV, protect text cells from formula execution, and have a documented row limit.
+- [ ] An explicitly invoked host-side uploader can send only validated, sanitized history CSVs to a preconfigured Shared Drive folder; repeat pushes are idempotent snapshots, credentials stay on the host, and no sharing permissions are changed.
 - [ ] Retention, consistent backup, and restore are documented and tested; the database and API contain no configured credentials, serials, IP addresses, RTSP URLs, or raw MQTT payloads.

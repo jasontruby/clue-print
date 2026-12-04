@@ -67,6 +67,8 @@ history_bodies = []
 for history_path in (
     "/api/status/history/runs?page=1&page_size=10",
     "/api/status/history/events?page=1&page_size=10",
+    "/api/status/history/export.csv?kind=runs",
+    "/api/status/history/export.csv?kind=events",
 ):
     try:
         with urllib.request.urlopen(

@@ -4,89 +4,63 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="version" content="3.4.0">
-    <title>Bambu Labs Farm Monitor</title>
+    <title>clue-print</title>
+    <link rel="icon" href="assets/favicon.ico" sizes="48x48">
+    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="schemes.css">
+    <script src="scheme.js"></script>
 </head>
 <body>
     <div class="container">
-        <header>
-            <h1>Bambu Labs Farm Monitor</h1>
-            <div class="header-controls">
-                <div class="status-bar">
-                    <span class="status-item">
-                        <span class="status-dot" id="status-indicator"></span>
-                        <span id="status-text">Connecting...</span>
-                    </span>
-                </div>
-                <div class="layout-controls">
-                    <span class="layout-label">Layout:</span>
-                    <button onclick="applyLayout('auto')" class="layout-btn" data-layout="auto" title="Auto Grid">
-                        <div class="layout-icon auto-icon">
-                            <div class="icon-grid">
-                                <span></span><span></span>
-                                <span></span><span></span>
-                            </div>
-                        </div>
-                    </button>
-                    <button onclick="applyLayout('1x1')" class="layout-btn" data-layout="1x1" title="1 Column">
-                        <div class="layout-icon single-icon">
-                            <div class="icon-grid">
-                                <span></span>
-                            </div>
-                        </div>
-                    </button>
-                    <button onclick="applyLayout('2x1')" class="layout-btn" data-layout="2x1" title="2 Columns">
-                        <div class="layout-icon two-col-icon">
-                            <div class="icon-grid">
-                                <span></span><span></span>
-                            </div>
-                        </div>
-                    </button>
-                    <button onclick="applyLayout('2x2')" class="layout-btn" data-layout="2x2" title="2x2 Grid">
-                        <div class="layout-icon grid-2x2-icon">
-                            <div class="icon-grid">
-                                <span></span><span></span>
-                                <span></span><span></span>
-                            </div>
-                        </div>
-                    </button>
-                    <button onclick="applyLayout('3x1')" class="layout-btn" data-layout="3x1" title="3 Columns">
-                        <div class="layout-icon three-col-icon">
-                            <div class="icon-grid">
-                                <span></span><span></span><span></span>
-                            </div>
-                        </div>
-                    </button>
-                    <button onclick="applyLayout('4x1')" class="layout-btn" data-layout="4x1" title="4 Columns">
-                        <div class="layout-icon four-col-icon">
-                            <div class="icon-grid">
-                                <span></span><span></span><span></span><span></span>
-                            </div>
-                        </div>
-                    </button>
-                    <button onclick="resetLayout()" class="reset-btn" title="Reset to default">🔄</button>
-                </div>
+        <header class="farm-header">
+            <h1 class="brand"><svg class="brand-logo" xmlns="http://www.w3.org/2000/svg" viewBox="36 28 788 184" role="img" aria-labelledby="brand-logo-title"><title id="brand-logo-title">clue-print</title><g transform="translate(40 32) scale(1.0)"><defs><clipPath id="cp-hdr-kh"><circle cx="60" cy="74" r="30"/><path d="M50 90 L70 90 L82 150 Q83 156 77 156 L43 156 Q37 156 38 150 Z"/></clipPath></defs><rect x="4.0" y="4.0" width="112" height="168" rx="20" fill="none" stroke="currentColor" stroke-width="8"/><circle class="cp-ghost" cx="60" cy="74" r="30" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"/><g clip-path="url(#cp-hdr-kh)" fill="currentColor"><rect x="0" y="151" width="120" height="5"/><rect x="0" y="144" width="120" height="5"/><rect x="0" y="137" width="120" height="5"/><rect x="0" y="130" width="120" height="5"/><rect x="0" y="123" width="120" height="5"/><rect x="0" y="116" width="120" height="5"/><rect x="0" y="109" width="120" height="5"/><rect x="0" y="102" width="120" height="5"/><rect x="0" y="95" width="120" height="5"/><rect x="0" y="88" width="120" height="5"/><rect x="0" y="81" width="120" height="5"/><rect x="0" y="74" width="120" height="5"/><rect x="0" y="67" width="120" height="5"/><rect x="0" y="60" width="120" height="5"/></g><g class="cp-accent" fill="currentColor"><rect clip-path="url(#cp-hdr-kh)" x="0" y="53" width="70" height="5"/><rect x="58" y="26" width="24" height="13" rx="2.5"/><path d="M64 39 H76 L72 50.5 H68 Z"/></g><rect x="65.5" y="18" width="9" height="8" rx="1.5" fill="currentColor"/></g><g transform="translate(200 98) scale(1.55)"><path d="M34 28 A20 20 0 1 0 34 56" stroke="currentColor" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M50 0 V53 Q50 62 60 62" stroke="currentColor" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M76 22 V42 A18 18 0 0 0 112 42 M112 22 V62" stroke="currentColor" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M126 42 H166 A20 20 0 1 0 160 56" stroke="currentColor" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path class="cp-accent-stroke" d="M180 42 H198" stroke="currentColor" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M212 22 V84" stroke="currentColor" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="232" cy="42" r="20" stroke="currentColor" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M266 62 V22 M266 44 A20 20 0 0 1 286 22 H292" stroke="currentColor" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M306 22 V62" stroke="currentColor" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><circle class="cp-accent" cx="306" cy="5" r="5.58" fill="currentColor"/><path d="M324 62 V22 M324 42 A18 18 0 0 1 360 42 V62" stroke="currentColor" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M382 4 V52 Q382 62 393 62 M374 22 H396" stroke="currentColor" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></g></svg></h1>
+            <div class="farm-status">
+                <p class="farm-summary">
+                    <span class="status-dot" id="status-indicator" aria-hidden="true"></span>
+                    <span id="status-text">Connecting to printers…</span>
+                </p>
+                <p class="farm-attention" id="farm-attention" aria-label="Printers needing attention"></p>
+                <p class="farm-updated" id="status-updated">Waiting for the first status report</p>
+            </div>
+            <div class="view-tabs" role="tablist" aria-label="Dashboard views">
+                <button type="button" class="view-tab active" id="live-tab" role="tab"
+                        aria-selected="true" aria-controls="live-view">
+                    Live status
+                </button>
+                <button type="button" class="view-tab" id="history-tab" role="tab"
+                        aria-selected="false" aria-controls="history-view" tabindex="-1">
+                    History
+                </button>
+            </div>
+            <div class="layout-controls" id="layout-controls" role="group" aria-labelledby="layout-label">
+                <span class="layout-label" id="layout-label">Card size</span>
+                <button type="button" class="layout-btn" data-layout="auto" aria-pressed="false">Fit to screen</button>
+                <button type="button" class="layout-btn" data-layout="4" aria-pressed="false">4 per row</button>
+                <button type="button" class="layout-btn" data-layout="2" aria-pressed="false">2 per row</button>
             </div>
         </header>
 
-        <nav class="view-tabs" aria-label="Dashboard views">
-            <button type="button" class="view-tab active" id="live-tab" aria-selected="true">
-                Live status
-            </button>
-            <button type="button" class="view-tab" id="history-tab" aria-selected="false">
-                History
-            </button>
-        </nav>
+        <div class="status-banner" id="status-banner" role="status" hidden>
+            <p id="status-banner-text"></p>
+            <button type="button" id="status-retry">Retry now</button>
+        </div>
 
-        <section id="live-view" aria-labelledby="live-tab">
-            <main class="grid-container" id="printers-grid">
-                <!-- Printer cards will be dynamically generated here -->
-            </main>
+        <main>
+        <section id="live-view" role="tabpanel" aria-labelledby="live-tab">
+            <div class="grid-container" id="printers-grid" aria-busy="true">
+                <p class="grid-message">Loading printer status…</p>
+            </div>
         </section>
 
-        <section id="history-view" aria-labelledby="history-tab" hidden>
+        <section id="history-view" role="tabpanel" aria-labelledby="history-tab" hidden>
             <h2 class="history-heading">Print history</h2>
-            <form class="history-filters" id="history-filters">
+            <p class="history-health" id="history-health" data-health="unknown">
+                <span class="history-health-dot" aria-hidden="true"></span>
+                <span id="history-health-text">Checking whether history is recording…</span>
+            </p>
+            <form class="history-filters" id="history-filters" novalidate>
                 <label>
                     Printer
                     <select id="history-printer">
@@ -94,7 +68,7 @@
                     </select>
                 </label>
                 <label>
-                    Outcome
+                    Print run outcome
                     <select id="history-outcome">
                         <option value="">All outcomes</option>
                         <option value="in_progress">In progress</option>
@@ -127,12 +101,33 @@
                 </label>
                 <label class="history-search-label">
                     Job name contains
-                    <input type="search" id="history-query" maxlength="120">
+                    <input type="search" id="history-query" maxlength="120"
+                           placeholder="bracket or *.3mf" aria-describedby="history-query-hint">
+                    <span class="history-field-hint" id="history-query-hint">Partial names match. Use * for any text and ? for one character.</span>
                 </label>
-                <button type="submit" class="history-search-button">Search</button>
+                <div class="history-form-actions">
+                    <button type="submit" class="history-search-button" id="history-search">Search</button>
+                    <button type="button" class="history-clear-button" id="history-clear">Clear filters</button>
+                </div>
+                <p class="history-pending" id="history-pending" hidden>
+                    Filters changed. Select Search to update the results and exports.
+                </p>
             </form>
-            <p id="history-message" class="history-message" role="status" aria-live="polite">
-                Choose filters and search to view recorded jobs.
+            <div class="history-export-actions" role="group" aria-labelledby="history-export-note">
+                <a id="history-export-runs" class="history-export-button"
+                   href="/api/status/history/export.csv?kind=runs">
+                    Export print runs CSV
+                </a>
+                <a id="history-export-events" class="history-export-button"
+                   href="/api/status/history/export.csv?kind=events">
+                    Export events CSV
+                </a>
+                <span id="history-export-note">
+                    Exports contain every record matching the results shown below, up to 10,000 rows.
+                </span>
+            </div>
+            <p id="history-message" class="history-message" role="status">
+                Loading history…
             </p>
             <div class="history-table-wrap">
                 <table class="history-table">
@@ -144,6 +139,7 @@
                             <th scope="col">Job</th>
                             <th scope="col">Outcome</th>
                             <th scope="col">Progress</th>
+                            <th scope="col">Timeline</th>
                         </tr>
                     </thead>
                     <tbody id="history-runs"></tbody>
@@ -171,12 +167,75 @@
                 </table>
             </div>
         </section>
+        </main>
+
+        <dialog class="run-dialog" id="run-dialog" aria-labelledby="run-dialog-title"
+                aria-describedby="run-dialog-meta">
+            <div class="run-dialog-header">
+                <div class="run-dialog-heading">
+                    <h2 id="run-dialog-title" dir="auto">Print timeline</h2>
+                    <p class="run-dialog-meta" id="run-dialog-meta" dir="auto"></p>
+                </div>
+                <button type="button" class="run-dialog-close" id="run-dialog-close">Close</button>
+            </div>
+            <p class="run-dialog-message" id="run-dialog-message" role="status"></p>
+            <div class="run-dialog-body" id="run-dialog-body" hidden>
+                <dl class="run-summary" id="run-summary"></dl>
+                <figure class="run-chart">
+                    <div id="run-chart"></div>
+                    <figcaption class="run-legend">
+                        <span class="run-legend-item"><span class="run-swatch run-swatch-line" aria-hidden="true"></span>Progress</span>
+                        <span class="run-legend-item"><span class="run-swatch run-band-paused" aria-hidden="true"></span>Paused</span>
+                        <span class="run-legend-item"><span class="run-swatch run-band-error" aria-hidden="true"></span>Error</span>
+                        <span class="run-legend-item"><span class="run-swatch run-band-offline" aria-hidden="true"></span>Offline</span>
+                    </figcaption>
+                </figure>
+                <details class="run-samples">
+                    <summary>Show recorded samples</summary>
+                    <div class="history-table-wrap">
+                        <table class="history-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Time (UTC)</th>
+                                    <th scope="col">State</th>
+                                    <th scope="col">Progress</th>
+                                    <th scope="col">Remaining</th>
+                                    <th scope="col">Nozzle</th>
+                                    <th scope="col">Bed</th>
+                                </tr>
+                            </thead>
+                            <tbody id="run-samples"></tbody>
+                        </table>
+                    </div>
+                </details>
+            </div>
+        </dialog>
 
         <footer>
-            <p>Read-only printer status</p>
+            <p>Read-only view. This dashboard cannot start, pause, stop, or change printers.</p>
+            <div class="display-settings" role="group" aria-label="Display settings">
+                <label for="scheme-select">Color scheme
+                    <select id="scheme-select">
+                        <option value="default">Default</option>
+                        <option value="adaptive">Adaptive (follows system)</option>
+                        <option value="dark">Dark</option>
+                        <option value="light">Light</option>
+                        <option value="tokyo-night">Tokyo Night</option>
+                        <option value="cb-dark">Colorblind-friendly dark</option>
+                        <option value="cb-light">Colorblind-friendly light</option>
+                        <option value="solarized-dark">Solarized dark</option>
+                        <option value="solarized-light">Solarized light</option>
+                    </select>
+                </label>
+                <label class="sound-toggle" for="sound-alerts">
+                    <input type="checkbox" id="sound-alerts">
+                    Sound alerts
+                </label>
+            </div>
         </footer>
     </div>
 
+    <script src="sounds.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

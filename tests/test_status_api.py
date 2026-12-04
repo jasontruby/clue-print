@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 from unittest.mock import MagicMock
 
@@ -200,6 +202,103 @@ def test_history_endpoints_return_persisted_sanitized_records(monkeypatch, tmp_p
         assert "CODE_123" not in serialized
     finally:
         history.close()
+
+
+def test_history_csv_exports_filtered_excel_safe_rows(monkeypatch, tmp_path):
+    history = HistoryStore(tmp_path / "history.sqlite3")
+    assert history.start()
+    history.submit({
+        "id": 1,
+        "name": " \t=SUM(1,1)",
+        "model": "P1S",
+        "online": True,
+        "state": "printing",
+        "job_name": '=HYPERLINK("https://example.invalid","job")',
+        "progress_pct": 12,
+        "remaining_mins": 20,
+        "nozzle_temp": 210,
+        "nozzle_target": 220,
+        "bed_temp": 60,
+        "bed_target": 60,
+        "ams_slots": [],
+        "access_code": "CODE_123",
+        "serial": "SERIAL_123",
+        "ip": "192.168.1.10",
+        "rtsp_url": "rtspx://SERIAL_123:CODE_123@example.invalid",
+    })
+    history._queue.join()
+    monkeypatch.setattr(status_api, "history_store", history)
+    client = status_api.app.test_client()
+
+    try:
+        runs_response = client.get(
+            "/api/status/history/export.csv?kind=runs&q=HYPERLINK"
+        )
+        assert runs_response.status_code == 200
+        assert runs_response.mimetype == "text/csv"
+        assert runs_response.headers["Content-Disposition"] == (
+            'attachment; filename="printer-history-runs.csv"'
+        )
+        assert runs_response.headers["Cache-Control"] == "no-store"
+        assert runs_response.data.startswith(b"\xef\xbb\xbf")
+        runs = list(csv.reader(
+            io.StringIO(runs_response.data.decode("utf-8-sig"), newline="")
+        ))
+        assert runs[0] == [
+            "Started (UTC)", "Ended (UTC)", "Printer", "Printer ID",
+            "Model", "Job name", "Outcome", "Progress (%)",
+        ]
+        assert len(runs) == 2
+        assert runs[1][2] == "'  =SUM(1,1)"
+        assert runs[1][5] == '\'=HYPERLINK("https://example.invalid","job")'
+        assert runs[1][7] == "12.0"
+        assert b"CODE_123" not in runs_response.data
+        assert b"SERIAL_123" not in runs_response.data
+        assert b"192.168.1.10" not in runs_response.data
+        assert b"rtspx://" not in runs_response.data
+        assert client.post(
+            "/api/status/history/export.csv?kind=runs"
+        ).status_code == 405
+
+        events_response = client.get(
+            "/api/status/history/export.csv?kind=events&state=printing"
+        )
+        assert events_response.status_code == 200
+        events = list(csv.reader(
+            io.StringIO(events_response.data.decode("utf-8-sig"), newline="")
+        ))
+        assert events[0] == [
+            "Occurred (UTC)", "Printer", "Printer ID", "Model",
+            "Event", "State", "Job name", "Progress (%)",
+        ]
+        assert len(events) == 3
+        assert {row[4] for row in events[1:]} == {"online", "print_started"}
+        assert all(row[5] == "printing" for row in events[1:])
+        assert all(row[6].startswith("'=HYPERLINK") for row in events[1:])
+        assert client.get(
+            "/api/status/history/export.csv?kind=invalid"
+        ).status_code == 400
+    finally:
+        history.close()
+
+
+def test_history_csv_export_rejects_more_than_row_limit(monkeypatch):
+    class OversizedHistory:
+        healthy = True
+
+        def list_runs(self, **filters):
+            assert filters["limit"] == status_api.MAX_HISTORY_EXPORT_ROWS + 1
+            return {
+                "items": [],
+                "total": status_api.MAX_HISTORY_EXPORT_ROWS + 1,
+            }
+
+    monkeypatch.setattr(status_api, "history_store", OversizedHistory())
+    response = status_api.app.test_client().get(
+        "/api/status/history/export.csv?kind=runs"
+    )
+    assert response.status_code == 413
+    assert "add filters" in response.get_json()["error"]
 
 
 def test_mqtt_connect_callback_requests_full_status_only_for_p1s(monkeypatch):

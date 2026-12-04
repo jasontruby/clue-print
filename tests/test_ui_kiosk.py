@@ -5,8 +5,17 @@ BASE_URL = "http://127.0.0.1:8080"
 
 
 @pytest.mark.e2e
-def test_shop_tv_1080p_renders_29_tiles_without_errors():
+def test_shop_tv_1080p_renders_every_configured_printer_without_errors():
+    import json
+    from urllib.request import urlopen
+
     from playwright.sync_api import sync_playwright
+
+    with urlopen(f"{BASE_URL}/api/status/printers", timeout=10) as status_response:
+        status_body = json.load(status_response)
+    configured = status_body.get("printers", status_body) if isinstance(status_body, dict) else status_body
+    expected_tiles = len(configured)
+    assert expected_tiles > 0
 
     console_errors = []
 
@@ -24,12 +33,20 @@ def test_shop_tv_1080p_renders_29_tiles_without_errors():
         assert response.status == 200
 
         tiles = page.locator("[data-printer-card], .printer-card")
-        assert tiles.count() == 29
+        assert tiles.count() == expected_tiles
 
         has_overflow = page.evaluate(
             "document.documentElement.scrollWidth > window.innerWidth"
         )
         assert has_overflow is False
+        pressed = page.locator(".layout-btn[aria-pressed='true']")
+        assert pressed.count() == 1
+        page.locator(".layout-btn[data-layout='4']").click()
+        assert page.locator(".layout-btn[data-layout='4']").get_attribute(
+            "aria-pressed"
+        ) == "true"
+        page.locator(".layout-btn[data-layout='auto']").click()
+        assert page.locator(".reset-btn").count() == 0
         assert page.request.get(
             f"{BASE_URL}/api/status/history/health"
         ).status == 200
@@ -38,7 +55,42 @@ def test_shop_tv_1080p_renders_29_tiles_without_errors():
         ).status == 200
         page.locator("#history-tab").click()
         assert page.locator("#history-view").is_visible()
+        assert not page.locator("#layout-controls").is_visible()
         assert page.locator("#history-message").inner_text() != ""
+        page.wait_for_function(
+            "document.getElementById('history-health').dataset.health !== 'unknown'"
+        )
+        assert page.locator("#history-health").get_attribute("data-health") in (
+            "ok",
+            "warn",
+        )
+        # Run timelines open in a modal dialog that Escape closes.
+        timeline = page.locator(".history-timeline-button")
+        if timeline.count():
+            timeline.first.click()
+            assert page.locator("#run-dialog").is_visible()
+            page.keyboard.press("Escape")
+            assert not page.locator("#run-dialog").is_visible()
+        page.locator("#history-query").fill("sample job")
+        page.locator("#history-state").select_option("printing")
+        # Export links only follow filters after Search loads matching results.
+        assert page.locator("#history-pending").is_visible()
+        page.locator("#history-search").click()
+        page.wait_for_function(
+            "document.getElementById('history-pending').hidden"
+            " && !document.getElementById('history-search').disabled"
+        )
+        runs_export = page.locator("#history-export-runs").get_attribute("href")
+        assert "kind=runs" in runs_export
+        assert "q=sample+job" in runs_export
+        events_export = page.locator("#history-export-events").get_attribute("href")
+        assert "kind=events" in events_export
+        assert "q=sample+job" in events_export
+        assert "state=printing" in events_export
+        runs_response = page.request.get(f"{BASE_URL}{runs_export}")
+        assert runs_response.status == 200
+        assert runs_response.headers["content-type"].startswith("text/csv")
+        assert runs_response.body().startswith(b"\xef\xbb\xbf")
         assert console_errors == []
 
         assert page.goto(f"{BASE_URL}/settings.html").status in (403, 404)

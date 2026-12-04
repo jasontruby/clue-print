@@ -13,7 +13,7 @@
    $env:GHCR_PAT | docker login ghcr.io -u <github-user> --password-stdin
    docker compose pull
    ```
-3. Copy `config\printers.example.json` to `config\printers.json` and populate the 29 printers locally from the restricted inventory sheet (exclude *Freddie Printz Jr.*).
+3. Copy `config\printers.example.json` to `config\printers.json` and populate every printer locally from the restricted inventory sheet (exclude *Freddie Printz Jr.*).
 4. Lock NTFS permissions (`SEC-05`):
    ```powershell
    .\scripts\lock_config_acl.ps1 -ConfigPath "C:\epd-farm-monitor\config\printers.json"
@@ -27,7 +27,7 @@
    - `/api/config/printers`, `/api/config/export`, `/settings.html`, `/setup.html`, `/api/status/reconnect`, `/api/streams` return `403`/`404`.
    - `Test-NetConnection <beelink-ip> -Port 1984` returns `False`.
    - `docker compose logs --tail=200` and `/api/status/printers` contain zero access codes, serials, or `rtspx://` credentials.
-   - All 29 tiles render (24 active live, 5 down offline, 8 active P1S units populate via `pushall`).
+   - Every configured printer renders a tile (active printers live, down printers offline, active P1S units populate via `pushall`).
 7. Launch shop TV browser at `http://<beelink-ip>:8080` in 1080p fullscreen kiosk mode and verify reboot recovery.
 
 ## 3. Rollback (< 2 Minutes)

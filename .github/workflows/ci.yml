@@ -56,13 +56,13 @@ jobs:
             echo "FAIL (SEC-04): go2rtc API must bind to container loopback"
             exit 1
           }
-          grep -q 'MAX_PRINTERS=32' docker-compose.yml || {
-            echo "FAIL (OPS-01): MAX_PRINTERS=32 missing from docker-compose.yml"
+          grep -q 'MAX_PRINTERS=unlimited' docker-compose.yml || {
+            echo "FAIL (OPS-01): MAX_PRINTERS=unlimited missing from docker-compose.yml"
             exit 1
           }
 
   unit-and-integration:
-    name: Gate 2 - Unit & 29-Printer Integration Tests
+    name: Gate 2 - Unit & Fleet Integration Tests
     needs: static-constraints
     runs-on: ubuntu-latest
     steps:

@@ -1,5 +1,6 @@
 import sqlite3
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 
 from app.history_store import HistoryStore, backup_database, restore_database
 
@@ -126,6 +127,111 @@ def test_history_search_escapes_wildcards_and_paginates(tmp_path):
         store.close()
 
 
+def test_history_job_search_supports_partial_names_and_wildcards(tmp_path):
+    store = HistoryStore(tmp_path / "history.sqlite3")
+    assert store.start()
+    try:
+        store.submit(status(job_name="Bracket_v2_PLA.3mf"))
+        wait_for_writes(store)
+        store.submit(status(id=2, name="Second printer", job_name="gear_housing_PETG.gcode"))
+        wait_for_writes(store)
+
+        def names(query):
+            return sorted(item["job_name"] for item in store.list_runs(query=query)["items"])
+
+        assert names("bracket") == ["Bracket_v2_PLA.3mf"]
+        assert names("brack*pla") == ["Bracket_v2_PLA.3mf"]
+        assert names("*.gcode") == ["gear_housing_PETG.gcode"]
+        assert names("bracket_v?_") == ["Bracket_v2_PLA.3mf"]
+        assert names("_v*_") == ["Bracket_v2_PLA.3mf"]
+        assert len(names("*")) == 2
+        assert names("bracket_v??_") == []
+        assert store.list_events(query="gear*petg")["total"] >= 1
+    finally:
+        store.close()
+
+
+def test_history_retention_removes_expired_samples_events_and_completed_runs(tmp_path):
+    store = HistoryStore(
+        tmp_path / "history.sqlite3",
+        sample_retention_days=90,
+        event_retention_days=365,
+    )
+    assert store.start()
+    now = datetime.now(timezone.utc)
+    sample_cutoff = now - timedelta(days=90)
+    event_cutoff = now - timedelta(days=365)
+
+    def timestamp(value):
+        return value.isoformat(timespec="microseconds")
+
+    try:
+        with closing(store._connect()) as connection, connection:
+            expired_run_id = connection.execute(
+                "INSERT INTO print_runs "
+                "(printer_id, printer_name, model, job_name, started_at, ended_at, outcome) "
+                "VALUES (1, 'Canary Printer', 'P1S', 'expired', ?, ?, 'completed')",
+                (timestamp(event_cutoff - timedelta(days=1)), timestamp(event_cutoff - timedelta(seconds=1))),
+            ).lastrowid
+            boundary_run_id = connection.execute(
+                "INSERT INTO print_runs "
+                "(printer_id, printer_name, model, job_name, started_at, ended_at, outcome) "
+                "VALUES (1, 'Canary Printer', 'P1S', 'boundary', ?, ?, 'completed')",
+                (timestamp(event_cutoff - timedelta(days=1)), timestamp(event_cutoff)),
+            ).lastrowid
+            active_run_id = connection.execute(
+                "INSERT INTO print_runs "
+                "(printer_id, printer_name, model, job_name, started_at, outcome) "
+                "VALUES (1, 'Canary Printer', 'P1S', 'still-running', ?, 'in_progress')",
+                (timestamp(now - timedelta(days=400)),),
+            ).lastrowid
+
+            for when in (sample_cutoff - timedelta(seconds=1), sample_cutoff):
+                connection.execute(
+                    "INSERT INTO printer_samples "
+                    "(printer_id, printer_name, model, observed_at, online, state, job_name) "
+                    "VALUES (1, 'Canary Printer', 'P1S', ?, 1, 'idle', '')",
+                    (timestamp(when),),
+                )
+            for when in (event_cutoff - timedelta(seconds=1), event_cutoff):
+                connection.execute(
+                    "INSERT INTO printer_events "
+                    "(printer_id, printer_name, model, occurred_at, event_type, state, job_name) "
+                    "VALUES (1, 'Canary Printer', 'P1S', ?, 'online', 'idle', '')",
+                    (timestamp(when),),
+                )
+
+        store._last_cleanup = None
+        with closing(store._connect()) as connection:
+            store._prune(connection, now)
+
+        with closing(sqlite3.connect(store.db_path)) as connection:
+            run_ids = {
+                row[0]
+                for row in connection.execute("SELECT id FROM print_runs")
+            }
+            sample_times = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT observed_at FROM printer_samples"
+                )
+            }
+            event_times = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT occurred_at FROM printer_events"
+                )
+            }
+
+        assert expired_run_id not in run_ids
+        assert boundary_run_id in run_ids
+        assert active_run_id in run_ids
+        assert sample_times == {timestamp(sample_cutoff)}
+        assert event_times == {timestamp(event_cutoff)}
+    finally:
+        store.close()
+
+
 def test_history_backup_is_consistent_and_rejects_live_database_target(tmp_path):
     database = tmp_path / "history.sqlite3"
     backup = tmp_path / "backups" / "history-copy.sqlite3"
@@ -177,3 +283,26 @@ def test_history_backup_is_consistent_and_rejects_live_database_target(tmp_path)
         assert "must differ" in str(error)
     else:
         raise AssertionError("A restore must not replace its own source backup")
+
+
+def test_history_health_reports_retention_and_last_recorded_time(tmp_path):
+    store = HistoryStore(
+        tmp_path / "history.sqlite3", sample_retention_days=30, event_retention_days=180
+    )
+    assert store.start()
+    try:
+        before = store.health()
+        assert before["available"] is True
+        assert before["error"] is None
+        assert before["last_recorded_at"] is None
+        assert before["seconds_since_recorded"] is None
+        assert before["sample_retention_days"] == 30
+        assert before["event_retention_days"] == 180
+
+        store.submit(status())
+        wait_for_writes(store)
+        recorded = datetime.fromisoformat(store.health()["last_recorded_at"])
+        assert abs(datetime.now(timezone.utc) - recorded) < timedelta(minutes=1)
+        assert 0 <= store.health()["seconds_since_recorded"] < 60
+    finally:
+        store.close()
