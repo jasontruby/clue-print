@@ -4,13 +4,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="version" content="3.4.0">
-    <title>Print Print Revolution</title>
+    <title>clue-print</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="schemes.css">
+    <script src="scheme.js"></script>
 </head>
 <body>
     <div class="container">
         <header class="farm-header">
-            <h1>Print Print Revolution</h1>
+            <h1>clue-print</h1>
             <div class="farm-status">
                 <p class="farm-summary">
                     <span class="status-dot" id="status-indicator" aria-hidden="true"></span>
@@ -208,6 +210,25 @@
 
         <footer>
             <p>Read-only view. This dashboard cannot start, pause, stop, or change printers.</p>
+            <div class="display-settings" role="group" aria-label="Display settings">
+                <label for="scheme-select">Color scheme
+                    <select id="scheme-select">
+                        <option value="default">Default</option>
+                        <option value="adaptive">Adaptive (follows system)</option>
+                        <option value="dark">Dark</option>
+                        <option value="light">Light</option>
+                        <option value="tokyo-night">Tokyo Night</option>
+                        <option value="cb-dark">Colorblind-friendly dark</option>
+                        <option value="cb-light">Colorblind-friendly light</option>
+                        <option value="solarized-dark">Solarized dark</option>
+                        <option value="solarized-light">Solarized light</option>
+                    </select>
+                </label>
+                <label class="underlay-toggle" id="underlay-toggle" hidden>
+                    <input type="checkbox" id="underlay-checkbox" checked>
+                    Drawing underlay
+                </label>
+            </div>
         </footer>
     </div>
 

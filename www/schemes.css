@@ -1,0 +1,650 @@
+/* Color schemes copied from the agy (Antigravity CLI) palettes.
+   Default has no data-scheme attribute, so none of the scheme rules below
+   touch it; style.css alone still draws the original look. */
+
+/* Display settings live in the footer in every scheme, Default included. */
+.display-settings {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px 16px;
+    margin-top: 12px;
+    font-size: 0.9rem;
+}
+
+.display-settings label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.display-settings select {
+    min-height: 36px;
+    padding: 4px 8px;
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    border-radius: 6px;
+    background: #fff;
+    color: #222;
+    font: inherit;
+}
+
+.display-settings input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+}
+
+.underlay-toggle[hidden] {
+    display: none;
+}
+
+/* ---------- Scheme tokens ---------- */
+
+:root[data-scheme="dark"] {
+    color-scheme: dark;
+    --cp-bg: #202124;
+    --cp-surface: #282a2d;
+    --cp-raised: #303134;
+    --cp-inset: #1b1c1e;
+    --cp-border: #3c4043;
+    --cp-line: #5f6368;
+    --cp-text: #e8eaed;
+    --cp-muted: #9aa0a6;
+    --cp-accent: #8ab4f8;
+    --cp-on-accent: #041e49;
+    --cp-hover: rgba(138, 180, 248, 0.14);
+    --cp-focus: #f9ab00;
+    --cp-ok: #81c995;
+    --cp-on-ok: #0d2e16;
+    --cp-info: #aecbfa;
+    --cp-on-info: #041e49;
+    --cp-warn: #fdd663;
+    --cp-on-warn: #3c2b00;
+    --cp-warn-soft: #5c4300;
+    --cp-err: #f28b82;
+    --cp-on-err: #3c0000;
+    --cp-err-soft: #731414;
+    --cp-offline-bg: #1b1c1e;
+    --cp-offline-line: #9aa0a6;
+    --cp-field: #1b1c1e;
+    --cp-field-text: #e8eaed;
+    --cp-underlay-filter: none;
+}
+
+/* Colorblind-friendly variants swap green/red for blue/orange so printing
+   and error never rely on red-green discrimination. */
+:root[data-scheme="cb-dark"] {
+    color-scheme: dark;
+    --cp-bg: #202124;
+    --cp-surface: #282a2d;
+    --cp-raised: #303134;
+    --cp-inset: #1b1c1e;
+    --cp-border: #3c4043;
+    --cp-line: #5f6368;
+    --cp-text: #e8eaed;
+    --cp-muted: #9aa0a6;
+    --cp-accent: #8ab4f8;
+    --cp-on-accent: #041e49;
+    --cp-hover: rgba(138, 180, 248, 0.14);
+    --cp-focus: #f9ab00;
+    --cp-ok: #8ab4f8;
+    --cp-on-ok: #041e49;
+    --cp-info: #d7aefb;
+    --cp-on-info: #2d0a4e;
+    --cp-warn: #fdd663;
+    --cp-on-warn: #3c2b00;
+    --cp-warn-soft: #5c4300;
+    --cp-err: #fa903e;
+    --cp-on-err: #2b1300;
+    --cp-err-soft: #6b3100;
+    --cp-offline-bg: #1b1c1e;
+    --cp-offline-line: #9aa0a6;
+    --cp-field: #1b1c1e;
+    --cp-field-text: #e8eaed;
+    --cp-underlay-filter: none;
+}
+
+:root[data-scheme="light"] {
+    color-scheme: light;
+    --cp-bg: #f1f3f4;
+    --cp-surface: #ffffff;
+    --cp-raised: #f8f9fa;
+    --cp-inset: #ffffff;
+    --cp-border: #dadce0;
+    --cp-line: #bdc1c6;
+    --cp-text: #202124;
+    --cp-muted: #5f6368;
+    --cp-accent: #1a73e8;
+    --cp-on-accent: #ffffff;
+    --cp-hover: rgba(26, 115, 232, 0.08);
+    --cp-focus: #e37400;
+    --cp-ok: #188038;
+    --cp-on-ok: #ffffff;
+    --cp-info: #1967d2;
+    --cp-on-info: #ffffff;
+    --cp-warn: #f9ab00;
+    --cp-on-warn: #202124;
+    --cp-warn-soft: #fef7e0;
+    --cp-err: #c5221f;
+    --cp-on-err: #ffffff;
+    --cp-err-soft: #fce8e6;
+    --cp-offline-bg: #f1f3f4;
+    --cp-offline-line: #80868b;
+    --cp-field: #ffffff;
+    --cp-field-text: #202124;
+    /* White line-work would vanish on a light page, so it prints as ink. */
+    --cp-underlay-filter: invert(1);
+}
+
+:root[data-scheme="cb-light"] {
+    color-scheme: light;
+    --cp-bg: #f1f3f4;
+    --cp-surface: #ffffff;
+    --cp-raised: #f8f9fa;
+    --cp-inset: #ffffff;
+    --cp-border: #dadce0;
+    --cp-line: #bdc1c6;
+    --cp-text: #202124;
+    --cp-muted: #5f6368;
+    --cp-accent: #1a73e8;
+    --cp-on-accent: #ffffff;
+    --cp-hover: rgba(26, 115, 232, 0.08);
+    --cp-focus: #e8710a;
+    --cp-ok: #1967d2;
+    --cp-on-ok: #ffffff;
+    --cp-info: #9334e6;
+    --cp-on-info: #ffffff;
+    --cp-warn: #f9ab00;
+    --cp-on-warn: #202124;
+    --cp-warn-soft: #fef7e0;
+    --cp-err: #e8710a;
+    --cp-on-err: #202124;
+    --cp-err-soft: #feefe3;
+    --cp-offline-bg: #f1f3f4;
+    --cp-offline-line: #80868b;
+    --cp-field: #ffffff;
+    --cp-field-text: #202124;
+    --cp-underlay-filter: invert(1);
+}
+
+:root[data-scheme="tokyo-night"] {
+    color-scheme: dark;
+    --cp-bg: #1a1b26;
+    --cp-surface: #24283b;
+    --cp-raised: #292e42;
+    --cp-inset: #16161e;
+    --cp-border: #414868;
+    --cp-line: #565f89;
+    --cp-text: #c0caf5;
+    --cp-muted: #9aa5ce;
+    --cp-accent: #7aa2f7;
+    --cp-on-accent: #1a1b26;
+    --cp-hover: rgba(122, 162, 247, 0.14);
+    --cp-focus: #ff9e64;
+    --cp-ok: #9ece6a;
+    --cp-on-ok: #1a1b26;
+    --cp-info: #7dcfff;
+    --cp-on-info: #1a1b26;
+    --cp-warn: #e0af68;
+    --cp-on-warn: #1a1b26;
+    --cp-warn-soft: #3b3222;
+    --cp-err: #f7768e;
+    --cp-on-err: #1a1b26;
+    --cp-err-soft: #3b2229;
+    --cp-offline-bg: #16161e;
+    --cp-offline-line: #787c99;
+    --cp-field: #16161e;
+    --cp-field-text: #c0caf5;
+    --cp-underlay-filter: none;
+}
+
+:root[data-scheme="solarized-dark"] {
+    color-scheme: dark;
+    --cp-bg: #002b36;
+    --cp-surface: #073642;
+    --cp-raised: #0b3f4c;
+    --cp-inset: #00212a;
+    --cp-border: #285560;
+    --cp-line: #586e75;
+    --cp-text: #eee8d5;
+    --cp-muted: #93a1a1;
+    --cp-accent: #268bd2;
+    --cp-on-accent: #fdf6e3;
+    --cp-hover: rgba(38, 139, 210, 0.18);
+    --cp-focus: #b58900;
+    --cp-ok: #859900;
+    --cp-on-ok: #002b36;
+    --cp-info: #2aa198;
+    --cp-on-info: #002b36;
+    --cp-warn: #b58900;
+    --cp-on-warn: #002b36;
+    --cp-warn-soft: #3a3a0a;
+    --cp-err: #dc322f;
+    --cp-on-err: #fdf6e3;
+    --cp-err-soft: #4c1e2a;
+    --cp-offline-bg: #00212a;
+    --cp-offline-line: #657b83;
+    --cp-field: #00212a;
+    --cp-field-text: #eee8d5;
+    --cp-underlay-filter: none;
+}
+
+:root[data-scheme="solarized-light"] {
+    color-scheme: light;
+    --cp-bg: #eee8d5;
+    --cp-surface: #fdf6e3;
+    --cp-raised: #f5efdc;
+    --cp-inset: #fdf6e3;
+    --cp-border: #d6cfb8;
+    --cp-line: #93a1a1;
+    --cp-text: #073642;
+    --cp-muted: #586e75;
+    --cp-accent: #268bd2;
+    --cp-on-accent: #fdf6e3;
+    --cp-hover: rgba(38, 139, 210, 0.1);
+    --cp-focus: #cb4b16;
+    --cp-ok: #859900;
+    --cp-on-ok: #002b36;
+    --cp-info: #2aa198;
+    --cp-on-info: #002b36;
+    --cp-warn: #b58900;
+    --cp-on-warn: #002b36;
+    --cp-warn-soft: #f3e3b0;
+    --cp-err: #dc322f;
+    --cp-on-err: #fdf6e3;
+    --cp-err-soft: #f2c6be;
+    --cp-offline-bg: #eee8d5;
+    --cp-offline-line: #93a1a1;
+    --cp-field: #fdf6e3;
+    --cp-field-text: #073642;
+    --cp-underlay-filter: invert(1);
+}
+
+/* ---------- Drawing underlay ---------- */
+
+/* Sits just above the page color and below everything else. */
+:root[data-scheme][data-underlay="on"] body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    background: url("assets/theatre-drawing.svg") center / cover no-repeat;
+    filter: var(--cp-underlay-filter);
+    pointer-events: none;
+}
+
+:root[data-scheme] .container {
+    position: relative;
+    z-index: 1;
+}
+
+/* Text that sits straight on the page gets a page-colored halo so drawing
+   lines never cut through it. Cards and tables are already opaque. */
+:root[data-scheme][data-underlay="on"] .farm-header h1,
+:root[data-scheme][data-underlay="on"] .farm-summary,
+:root[data-scheme][data-underlay="on"] .farm-updated,
+:root[data-scheme][data-underlay="on"] .history-heading,
+:root[data-scheme][data-underlay="on"] .history-subheading,
+:root[data-scheme][data-underlay="on"] .history-health,
+:root[data-scheme][data-underlay="on"] .history-export-actions,
+:root[data-scheme][data-underlay="on"] .history-message,
+:root[data-scheme][data-underlay="on"] .history-pagination,
+:root[data-scheme][data-underlay="on"] .status-banner {
+    text-shadow:
+        0 0 2px var(--cp-bg),
+        0 0 4px var(--cp-bg),
+        0 0 8px var(--cp-bg),
+        0 0 12px var(--cp-bg);
+}
+
+:root[data-scheme][data-underlay="on"] .history-export-actions a,
+:root[data-scheme][data-underlay="on"] .history-pagination button {
+    text-shadow: none;
+}
+
+/* ---------- Scheme overrides ---------- */
+
+:root[data-scheme] body {
+    background: var(--cp-bg);
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .farm-header h1 {
+    text-shadow: none;
+}
+
+:root[data-scheme] .farm-clear,
+:root[data-scheme] .farm-updated,
+:root[data-scheme] .layout-label,
+:root[data-scheme] .run-dialog-meta,
+:root[data-scheme] .run-summary dt,
+:root[data-scheme] .run-legend {
+    color: var(--cp-muted);
+}
+
+:root[data-scheme] .farm-updated.is-stale,
+:root[data-scheme] .history-pending {
+    color: var(--cp-text);
+    text-decoration: underline wavy var(--cp-warn);
+    text-underline-offset: 4px;
+}
+
+:root[data-scheme] .layout-controls,
+:root[data-scheme] .view-tabs {
+    border-color: var(--cp-border);
+    background: var(--cp-surface);
+}
+
+:root[data-scheme] .layout-btn,
+:root[data-scheme] .view-tab,
+:root[data-scheme] .history-clear-button {
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .layout-btn:hover,
+:root[data-scheme] .view-tab:hover,
+:root[data-scheme] .history-clear-button:hover {
+    background: var(--cp-hover);
+}
+
+:root[data-scheme] .layout-btn[aria-pressed="true"],
+:root[data-scheme] .view-tab[aria-selected="true"] {
+    border-color: var(--cp-accent);
+    background: var(--cp-accent);
+    color: var(--cp-on-accent);
+}
+
+:root[data-scheme] button:focus-visible,
+:root[data-scheme] a:focus-visible,
+:root[data-scheme] select:focus-visible,
+:root[data-scheme] input:focus-visible {
+    outline-color: var(--cp-focus);
+}
+
+:root[data-scheme] .status-banner {
+    border-color: var(--cp-warn);
+    background: var(--cp-warn-soft);
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .status-banner button {
+    background: var(--cp-warn);
+    color: var(--cp-on-warn);
+}
+
+:root[data-scheme] .status-dot {
+    background: var(--cp-warn);
+}
+
+:root[data-scheme] .status-dot.connected {
+    background: var(--cp-ok);
+}
+
+:root[data-scheme] .status-dot.error {
+    background: var(--cp-err);
+}
+
+/* Cards */
+:root[data-scheme] .camera-card {
+    border: 1px solid var(--cp-border);
+    background: var(--cp-surface);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+:root[data-scheme] .camera-header {
+    border-bottom-color: var(--cp-border);
+    background: var(--cp-raised);
+}
+
+:root[data-scheme] .printer-status {
+    background: transparent;
+}
+
+:root[data-scheme] .printer-detail-label {
+    color: var(--cp-muted);
+    opacity: 1;
+}
+
+:root[data-scheme] .printer-progress progress {
+    accent-color: var(--cp-ok);
+}
+
+:root[data-scheme] .ams-slot {
+    border-left-color: var(--cp-line);
+    background: var(--cp-inset);
+}
+
+:root[data-scheme] .printer-note {
+    color: var(--cp-muted);
+}
+
+:root[data-scheme] .grid-message,
+:root[data-scheme] footer {
+    border: 1px solid var(--cp-border);
+    background: var(--cp-surface);
+}
+
+/* Printer states keep their glyphs and outline styles; only colors change. */
+:root[data-scheme] .state-badge.state-printing {
+    background: var(--cp-ok);
+    color: var(--cp-on-ok);
+}
+
+:root[data-scheme] .state-badge.state-finished {
+    background: var(--cp-info);
+    color: var(--cp-on-info);
+}
+
+:root[data-scheme] .state-badge.state-idle {
+    border-color: var(--cp-line);
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .state-badge.state-paused {
+    background: var(--cp-warn);
+    color: var(--cp-on-warn);
+}
+
+:root[data-scheme] .state-badge.state-error {
+    border-color: var(--cp-err);
+    background: var(--cp-err);
+    color: var(--cp-on-err);
+}
+
+:root[data-scheme] .state-badge.state-offline {
+    border-color: var(--cp-offline-line);
+    background: var(--cp-offline-bg);
+    color: var(--cp-muted);
+}
+
+:root[data-scheme] .printer-card.is-error {
+    outline-color: var(--cp-err);
+}
+
+:root[data-scheme] .printer-card.is-error .camera-header {
+    background: var(--cp-err-soft);
+}
+
+:root[data-scheme] .printer-card.is-paused {
+    outline-color: var(--cp-warn);
+}
+
+:root[data-scheme] .printer-card.is-paused .camera-header {
+    background: var(--cp-warn-soft);
+}
+
+:root[data-scheme] .printer-card.is-offline {
+    border-color: transparent;
+    background: var(--cp-offline-bg);
+    outline-color: var(--cp-offline-line);
+}
+
+:root[data-scheme] .printer-card.is-offline .camera-header {
+    background: transparent;
+}
+
+:root[data-scheme] .printer-card.is-offline h2 {
+    color: var(--cp-muted);
+}
+
+/* History */
+:root[data-scheme] .history-filters,
+:root[data-scheme] .history-table-wrap,
+:root[data-scheme] .history-health {
+    border: 1px solid var(--cp-border);
+    background: var(--cp-surface);
+}
+
+:root[data-scheme] .history-filters input,
+:root[data-scheme] .history-filters select,
+:root[data-scheme] .display-settings select {
+    border-color: var(--cp-line);
+    background: var(--cp-field);
+    color: var(--cp-field-text);
+}
+
+:root[data-scheme] .history-field-hint {
+    color: var(--cp-muted);
+    opacity: 1;
+}
+
+:root[data-scheme] .history-search-button,
+:root[data-scheme] .history-pagination button,
+:root[data-scheme] .history-export-button,
+:root[data-scheme] .history-timeline-button,
+:root[data-scheme] .run-dialog-close,
+:root[data-scheme] .history-clear-button {
+    border-color: var(--cp-line);
+    background: var(--cp-raised);
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .history-search-button {
+    border-color: var(--cp-accent);
+    background: var(--cp-accent);
+    color: var(--cp-on-accent);
+    font-weight: 700;
+}
+
+:root[data-scheme] .history-search-button:not(:disabled):hover,
+:root[data-scheme] .history-pagination button:not(:disabled):hover,
+:root[data-scheme] .history-export-button:hover,
+:root[data-scheme] .history-export-button:focus-visible,
+:root[data-scheme] .history-timeline-button:hover,
+:root[data-scheme] .run-dialog-close:hover {
+    background: var(--cp-hover);
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .history-export-button[aria-disabled="true"] {
+    background: transparent;
+    color: var(--cp-muted);
+}
+
+:root[data-scheme] .history-table th,
+:root[data-scheme] .history-table td {
+    border-bottom-color: var(--cp-border);
+}
+
+:root[data-scheme] .history-table th {
+    background: var(--cp-raised);
+}
+
+:root[data-scheme] .history-health-dot {
+    border-color: var(--cp-offline-line);
+}
+
+:root[data-scheme] .history-health[data-health="ok"] .history-health-dot {
+    border-color: var(--cp-ok);
+    background: var(--cp-ok);
+}
+
+:root[data-scheme] .history-health[data-health="warn"],
+:root[data-scheme] .history-health[data-health="warn"] .history-health-dot {
+    border-color: var(--cp-warn);
+}
+
+:root[data-scheme] .history-health[data-health="warn"] .history-health-dot {
+    background: var(--cp-warn);
+}
+
+:root[data-scheme] .history-health[data-health="down"] {
+    border-color: var(--cp-err);
+    background: var(--cp-err-soft);
+}
+
+:root[data-scheme] .history-health[data-health="down"] .history-health-dot {
+    border-color: var(--cp-err);
+    background: var(--cp-err);
+}
+
+:root[data-scheme] .farm-history-chip {
+    border-color: var(--cp-err);
+    background: var(--cp-err-soft);
+    color: var(--cp-text);
+}
+
+/* Run timeline dialog */
+:root[data-scheme] .run-dialog {
+    border-color: var(--cp-border);
+    background: var(--cp-surface);
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .run-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.6);
+}
+
+:root[data-scheme] .run-summary div,
+:root[data-scheme] .run-chart-svg {
+    background: var(--cp-inset);
+}
+
+:root[data-scheme] .run-grid {
+    stroke: var(--cp-border);
+}
+
+:root[data-scheme] .run-axis-label {
+    fill: var(--cp-muted);
+}
+
+:root[data-scheme] .run-line {
+    stroke: var(--cp-ok);
+}
+
+:root[data-scheme] .run-point,
+:root[data-scheme] .run-swatch-line {
+    fill: var(--cp-ok);
+    background: var(--cp-ok);
+}
+
+:root[data-scheme] rect.run-band-paused {
+    fill: var(--cp-warn);
+    fill-opacity: 0.3;
+}
+
+:root[data-scheme] rect.run-band-error {
+    fill: var(--cp-err);
+    fill-opacity: 0.3;
+    stroke: var(--cp-err);
+}
+
+:root[data-scheme] rect.run-band-offline {
+    fill: var(--cp-offline-line);
+    fill-opacity: 0.18;
+    stroke: var(--cp-offline-line);
+}
+
+:root[data-scheme] .run-swatch.run-band-paused {
+    background: var(--cp-warn);
+}
+
+:root[data-scheme] .run-swatch.run-band-error {
+    border-color: var(--cp-err);
+    background: var(--cp-err);
+}
+
+:root[data-scheme] .run-swatch.run-band-offline {
+    border-color: var(--cp-offline-line);
+    background: var(--cp-offline-bg);
+}
