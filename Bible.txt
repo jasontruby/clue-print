@@ -1,5 +1,4 @@
-EPD 3D PRINT FARM DASHBOARD
-WINDOWS AND RASPBERRY PI INSTALLATION MANUAL
+Clue-Print Windows and Raspberry Pi Installation
 ============================================================
 
 Purpose
