@@ -1710,6 +1710,70 @@ background browser tab becomes visible again
 status and history health without waiting for the next timer
 interval.
 
+AGENT CONNECTOR (MCP)
+---------------------
+
+The image includes a read-only Model Context Protocol (MCP)
+server so AI agents (GitHub Copilot, Claude, VS Code, and other
+MCP clients) can read printer alert states and query the
+history database. It uses only the Python standard library.
+
+What it can and cannot do:
+- It reads alert states from the same sanitized status API the
+  dashboard uses, so no access codes, serials, IP addresses, or
+  stream URLs are exposed (SEC-02).
+- It opens the history database read-only. Writes, PRAGMA
+  changes, ATTACH, and extension loading are rejected, and only
+  one SELECT runs per call.
+- It cannot control printers, publish MQTT, or change config.
+- It opens no network port. The agent starts it through
+  `docker exec` and talks to it over stdin/stdout, so only
+  someone who can already run Docker commands on the host can
+  use it.
+
+Tools:
+- `get_alert_states`: counts of online, offline, error, and
+  paused printers, plus the printers that need attention
+  (error, offline, or paused, the same states as the
+  dashboard's attention chips). `include_all: true` also lists
+  healthy printers.
+- `recent_alert_events`: offline, paused, failed, stopped, and
+  interrupted events from history. Options: `hours` (1-8760,
+  default 24), `printer_id`, `limit` (1-500, default 100).
+- `get_database_schema`: tables, columns, and indexes.
+- `query_history_database`: one read-only SQL SELECT with `?`
+  placeholders in `params`. At most 500 rows (`max_rows`,
+  default 100) and 5 seconds per query.
+
+Check it by hand. This should print one line of JSON naming
+the clue-print server:
+
+     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' | docker exec -i epd-bambu-monitor python3 -m api.mcp_server
+
+Add it to an agent. Most MCP clients accept this entry (VS Code
+uses a top-level `servers` key instead of `mcpServers`):
+
+     {
+       "mcpServers": {
+         "clue-print": {
+           "command": "docker",
+           "args": ["exec", "-i", "epd-bambu-monitor",
+                    "python3", "-m", "api.mcp_server"]
+         }
+       }
+     }
+
+For an agent on another computer, run the same command over
+SSH: use `ssh` as the command and put `pi@<pi-address>` before
+`docker` in the arguments. The container must be running; if
+the dashboard is still starting, `get_alert_states` reports
+that the status API is unreachable.
+
+Environment variables (already set inside the container):
+- `CLUE_PRINT_STATUS_URL`: status API base URL. Default
+  `http://127.0.0.1:5001`.
+- `HISTORY_DB_PATH`: history database path. Default
+  `/app/data/history.sqlite3`.
 KEEPING THIS REFERENCE CURRENT
 ------------------------------
 
