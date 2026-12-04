@@ -1,4 +1,4 @@
-"""29-printer synthetic farm fixture matching EPD fleet counts (dummy secrets only)."""
+"""Synthetic mixed-model farm fixture (dummy secrets only)."""
 import pytest
 
 FLEET_SPEC = [
@@ -11,7 +11,7 @@ FLEET_SPEC = [
 
 
 @pytest.fixture
-def mock_29_printers():
+def mock_fleet():
     printers = []
     idx = 1
     for model, subnet, count, down_count in FLEET_SPEC:

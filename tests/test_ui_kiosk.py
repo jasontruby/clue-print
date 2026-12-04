@@ -5,8 +5,17 @@ BASE_URL = "http://127.0.0.1:8080"
 
 
 @pytest.mark.e2e
-def test_shop_tv_1080p_renders_29_tiles_without_errors():
+def test_shop_tv_1080p_renders_every_configured_printer_without_errors():
+    import json
+    from urllib.request import urlopen
+
     from playwright.sync_api import sync_playwright
+
+    with urlopen(f"{BASE_URL}/api/status/printers", timeout=10) as status_response:
+        status_body = json.load(status_response)
+    configured = status_body.get("printers", status_body) if isinstance(status_body, dict) else status_body
+    expected_tiles = len(configured)
+    assert expected_tiles > 0
 
     console_errors = []
 
@@ -24,7 +33,7 @@ def test_shop_tv_1080p_renders_29_tiles_without_errors():
         assert response.status == 200
 
         tiles = page.locator("[data-printer-card], .printer-card")
-        assert tiles.count() == 29
+        assert tiles.count() == expected_tiles
 
         has_overflow = page.evaluate(
             "document.documentElement.scrollWidth > window.innerWidth"

@@ -52,15 +52,28 @@ EVENT_EXPORT_COLUMNS = (
 )
 
 
+def max_printers_limit():
+    """Return the optional printer cap; unset, 0, or "unlimited" means no cap."""
+    raw = os.environ.get("MAX_PRINTERS", "").strip().lower()
+    if raw in ("", "0", "unlimited", "infinite", "none"):
+        return None
+    limit = int(raw)
+    if limit < 0:
+        raise ValueError("MAX_PRINTERS must be zero, unlimited, or a positive number")
+    return limit
+
+
 def load_config():
     """Load and validate the required host-mounted printer configuration."""
     with open(CONFIG_FILE, encoding="utf-8") as config_file:
         data = json.load(config_file)
 
     printers = data.get("printers") if isinstance(data, dict) else data
-    max_printers = int(os.environ.get("MAX_PRINTERS", "32"))
-    if not isinstance(printers, list) or len(printers) > max_printers:
-        raise ValueError("Printer configuration is invalid or exceeds MAX_PRINTERS")
+    if not isinstance(printers, list):
+        raise ValueError("Printer configuration is invalid")
+    max_printers = max_printers_limit()
+    if max_printers is not None and len(printers) > max_printers:
+        raise ValueError("Printer configuration exceeds MAX_PRINTERS")
 
     normalized = []
     seen_ids = set()

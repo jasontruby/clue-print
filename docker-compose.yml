@@ -8,7 +8,8 @@ services:
       - "8080:8080"
       # Port 1984 (go2rtc) is intentionally NOT published (SEC-04)
     environment:
-      - MAX_PRINTERS=32
+      # No printer cap (OPS-01). Set a positive number only to impose one.
+      - MAX_PRINTERS=unlimited
       - FLASK_DEBUG=0
       - PYTHONDONTWRITEBYTECODE=1
       - TZ=America/New_York

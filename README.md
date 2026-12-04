@@ -113,9 +113,9 @@ Only run Copy-Item the first time. It copies dummy data into the
 new private file. Running it again will replace your real entries
 with dummy entries.
 
-The example has 29 printer records. For this intended fleet, fill
-in the 29 printers from the approved inventory and exclude Freddie
-Printz Jr. Do not edit printers.example.json. Edit only
+The example contains sample printer records. Replace them with
+every printer from the approved inventory and exclude Freddie
+Printz Jr. There is no limit on how many printers you add. Do not edit printers.example.json. Edit only
 printers.json.
 
 Each record has this shape. This example line is copied from the
@@ -125,7 +125,7 @@ canary file and contains dummy values:
 
 Replace the values as follows:
 
-  id           A unique number for this entry. Use 1 through 29,
+  id           A unique number for this entry. Count up from 1,
                one different number per printer. Do not put quotes
                around the number.
   name         A short name that helps identify the printer.
@@ -335,7 +335,7 @@ source control.
 The application is a small, headless web dashboard and MQTT status
 collector. It does not stream or transcode video. It can therefore
 run on a modest 64-bit Raspberry Pi, but it still needs enough
-memory and a reliable network connection for the full 29-printer
+memory and a reliable network connection for the full printer
 fleet.
 
 IMAGE ARCHITECTURES AND PI COMPATIBILITY
@@ -351,7 +351,7 @@ Docker automatically chooses the matching variant when it pulls
 the image. The pinned Debian and go2rtc base images provide ARM64
 and ARMv7 variants. ARMv6 is not built.
 
-Recommended Raspberry Pi models for a full 29-printer deployment:
+Recommended Raspberry Pi models for a full-farm deployment:
 
   - Raspberry Pi 4 Model B with 4 GB or 8 GB RAM.
   - Raspberry Pi 400 with 4 GB RAM.
@@ -367,14 +367,14 @@ four GB or more is recommended for comfortable headroom. The
 Pi 4 Model B, Pi 5, Compute Module 4, and Compute Module 5 have
 lower-memory variants that may run the software, but choose the
 4 GB or larger option for the full farm. Do not buy a 1 GB or
-512 MB version for this 29-printer installation. If buying a used
+512 MB version for a full-farm installation. If buying a used
 board, check the exact memory size; several models were sold with
 different amounts of RAM.
 
 Older Raspberry Pi 3 Model B and B+, Raspberry Pi 2, Compute
 Module 3, Pi 3A+, and Pi Zero 2 W have less memory or less
 performance. They may boot an ARM image, but are not recommended
-for a full 29-printer deployment without performance testing.
+for a full-farm deployment without performance testing.
 The original Raspberry Pi, Pi 1, original Pi Zero, and Pi Zero W
 use ARMv6 and are not supported by these images. Raspberry Pi Pico
 boards are microcontrollers and cannot run Docker.
@@ -539,7 +539,7 @@ Create the private printer config and edit it in the terminal:
   cp config/printers.example.json config/printers.json
   nano config/printers.json
 
-Fill in the 29 printer records using the field-by-field guidance
+Fill in one record per printer using the field-by-field guidance
 in section 4. Replace every canary value with information from
 the approved inventory; exclude Freddie Printz Jr. In nano, save
 with Ctrl+O, press Enter to confirm the filename, then exit with
@@ -889,7 +889,7 @@ printers with errors, paused jobs, or no reports. Error cards have
 a solid red outline, paused cards a dashed amber outline, and
 offline cards a dark dashed outline with "Not reporting".
 
-Use Card size to choose Fit all (all 29 printers on one TV screen),
+Use Card size to choose Fit all (every printer on one TV screen),
 4 per row, or 2 per row. The dashboard remembers the choice in that
 browser.
 
@@ -1190,7 +1190,7 @@ attention chips, the last update time, view tabs, and the card
 size control.
 
 - Farm summary: A colored dot and count report how many
-  configured printers are online, such as `24 of 29 printers
+  configured printers are online, such as `24 of 30 printers
   online`. If zero printers are online or status fails to load,
   the dot switches to its error state.
 - Attention chips: Badges summarize printers that need
@@ -1514,8 +1514,10 @@ Environment variables. Container settings are defined under
 `environment` in `docker-compose.yml`. Variables read directly
 by the Python code and their defaults:
 
-- `MAX_PRINTERS` (default `32`): maximum configured printers
-  loaded by `api/status_api.py` (must be `32` per OPS-01).
+- `MAX_PRINTERS` (default unlimited): optional cap on configured
+  printers loaded by `api/status_api.py`. Leave it `unlimited`
+  (OPS-01); `0` also means no cap, and a positive number refuses
+  to start with more printers than that.
 - `HISTORY_DB_PATH` (default `/app/data/history.sqlite3`):
   SQLite database path inside the container, backed by the
   `history-data` Docker volume.
