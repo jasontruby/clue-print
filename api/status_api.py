@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Read-only status API for the Bambu farm dashboard."""
 
+import csv
+import io
 import json
 import logging
 import os
@@ -10,7 +12,7 @@ from threading import RLock, Thread
 from datetime import datetime, timedelta, timezone
 
 import paho.mqtt.client as mqtt
-from flask import Flask, jsonify, request
+from flask import Flask, Response, jsonify, request
 
 from app.history_store import HistoryStore
 from app.log_sanitizer import install_log_redaction
@@ -26,6 +28,28 @@ printer_status = {}
 mqtt_clients = {}
 status_lock = RLock()
 history_store = None
+MAX_HISTORY_EXPORT_ROWS = 10000
+
+RUN_EXPORT_COLUMNS = (
+    ("Started (UTC)", "started_at", "text"),
+    ("Ended (UTC)", "ended_at", "text"),
+    ("Printer", "printer_name", "text"),
+    ("Printer ID", "printer_id", "number"),
+    ("Model", "model", "text"),
+    ("Job name", "job_name", "text"),
+    ("Outcome", "outcome", "text"),
+    ("Progress (%)", "last_progress_pct", "number"),
+)
+EVENT_EXPORT_COLUMNS = (
+    ("Occurred (UTC)", "occurred_at", "text"),
+    ("Printer", "printer_name", "text"),
+    ("Printer ID", "printer_id", "number"),
+    ("Model", "model", "text"),
+    ("Event", "event_type", "text"),
+    ("State", "state", "text"),
+    ("Job name", "job_name", "text"),
+    ("Progress (%)", "progress_pct", "number"),
+)
 
 
 def load_config():
@@ -346,6 +370,40 @@ def _history_error_response():
     return None
 
 
+def _spreadsheet_safe_text(value):
+    text = "" if value is None else str(value)
+    text = "".join(
+        " " if ord(character) < 32 or ord(character) == 127 else character
+        for character in text
+    )
+    if text.lstrip("\ufeff").lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
+
+
+def _history_csv_response(kind, rows, columns):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\r\n")
+    writer.writerow([header for header, _, _ in columns])
+    for row in rows:
+        writer.writerow([
+            _spreadsheet_safe_text(row.get(key))
+            if value_type == "text"
+            else ("" if row.get(key) is None else row[key])
+            for _, key, value_type in columns
+        ])
+
+    return Response(
+        "\ufeff" + output.getvalue(),
+        content_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="printer-history-{kind}.csv"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @app.get("/api/status/printers")
 def get_all_status():
     return jsonify([_dashboard_status(printer) for printer in printer_configs])
@@ -470,6 +528,86 @@ def get_history_events():
         return jsonify({"error": "History query failed"}), 503
     result.update({"page": page, "page_size": page_size})
     return jsonify(result)
+
+
+@app.get("/api/status/history/export.csv")
+def export_history_csv():
+    unavailable = _history_error_response()
+    if unavailable:
+        return unavailable
+    kind = request.args.get("kind", "runs")
+    if kind not in {"runs", "events"}:
+        return jsonify({"error": "kind must be runs or events"}), 400
+    try:
+        printer_id = request.args.get("printer_id")
+        if printer_id is not None:
+            printer_id = int(printer_id)
+            if printer_id < 1:
+                raise ValueError("printer_id must be positive")
+        query = request.args.get("q", "").strip()
+        if len(query) > 120:
+            raise ValueError("q must be 120 characters or fewer")
+        start_at = _history_time_bound(request.args.get("from"))
+        end_at = _history_time_bound(request.args.get("to"), inclusive_end=True)
+
+        if kind == "runs":
+            if request.args.get("state") or request.args.get("type"):
+                raise ValueError("state and type filters apply only to events")
+            outcome = request.args.get("outcome")
+            if outcome and outcome not in {
+                "in_progress", "completed", "failed", "stopped", "interrupted", "replaced"
+            }:
+                raise ValueError("outcome is invalid")
+            result = history_store.list_runs(
+                printer_id=printer_id,
+                outcome=outcome,
+                query=query,
+                start_at=start_at,
+                end_at=end_at,
+                limit=MAX_HISTORY_EXPORT_ROWS + 1,
+                offset=0,
+            )
+            columns = RUN_EXPORT_COLUMNS
+        else:
+            if request.args.get("outcome"):
+                raise ValueError("outcome filter applies only to runs")
+            event_type = request.args.get("type")
+            if event_type and event_type not in {
+                "online", "offline", "print_started", "paused", "resumed",
+                "print_completed", "print_failed", "print_stopped",
+                "print_interrupted", "state_changed",
+            }:
+                raise ValueError("type is invalid")
+            state = request.args.get("state")
+            if state and state not in {
+                "printing", "paused", "finished", "error", "idle", "offline"
+            }:
+                raise ValueError("state is invalid")
+            result = history_store.list_events(
+                printer_id=printer_id,
+                event_type=event_type,
+                state=state,
+                query=query,
+                start_at=start_at,
+                end_at=end_at,
+                limit=MAX_HISTORY_EXPORT_ROWS + 1,
+                offset=0,
+            )
+            columns = EVENT_EXPORT_COLUMNS
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    except (OSError, sqlite3.Error):
+        logger.error("History export query failed")
+        return jsonify({"error": "History export failed"}), 503
+
+    if result["total"] > MAX_HISTORY_EXPORT_ROWS:
+        return jsonify({
+            "error": (
+                f"Export matches more than {MAX_HISTORY_EXPORT_ROWS} rows; "
+                "add filters and try again"
+            )
+        }), 413
+    return _history_csv_response(kind, result["items"], columns)
 
 
 def main():

@@ -121,7 +121,7 @@ printers.json.
 Each record has this shape. This example line is copied from the
 canary file and contains dummy values:
 
-  {"id": 1, "name": "Mock-P1S-01", "model": "P1S", "ip": "192.0.2.101", "serial": "DUMMY_SER_000001", "access_code": "DUMMY001"}
+  {"id": 1, "name": "Bedslam", "model": "P1S", "ip": "192.0.2.101", "serial": "DUMMY_SER_000001", "access_code": "DUMMY001"}
 
 Replace the values as follows:
 
@@ -807,13 +807,35 @@ OPEN AND SEARCH HISTORY
 
 2. Select the History tab. Choose a printer, outcome, date range,
    or part of a job name, then select Search. Dates are interpreted
-   as UTC. Leave a filter blank to include all values for it.
+   as UTC. Leave a filter blank to include all values for it. If
+   you change a filter, the dashboard shows "Filters changed" until
+   you select Search again. Select Clear filters to return to all
+   history.
 
 3. Use Previous and Next below the print-run table to move through
    result pages. The dashboard shows recent printer events below
    the runs.
 
-4. History begins when this version is installed. It cannot
+4. The line under "Print history" shows whether history is
+   being saved. Green means recording. Amber means history is
+   falling behind or nothing has been saved for 10 minutes;
+   check that printers are reporting. A red, bold line and a
+   "History not recording" chip in the header mean the database
+   is unavailable. Live status keeps working; restart the
+   container and check free disk space on the host. The line
+   also states how long samples and runs are kept.
+
+5. Select View timeline on a print run to see its progress over
+   time. Shaded periods mark when the printer was paused (amber),
+   in error (red outline), or offline (dashed outline). The
+   summary lists samples, recorded span, progress, interruptions,
+   and peak nozzle temperature. Select Show recorded samples to
+   read every value as a table. The timeline shows at most 500
+   samples. Samples older than the sample retention period are
+   deleted, so older runs show a message instead of a chart.
+   Close the window with Close, Esc, or by clicking outside it.
+
+6. History begins when this version is installed. It cannot
    recreate prints from before installation. If the History view
    is empty, confirm that a configured printer is online and
    reporting:
@@ -840,14 +862,191 @@ The read-only API paths are:
   /api/status/history/runs
   /api/status/history/events
   /api/status/history/runs/<run-id>/samples
+  /api/status/history/export.csv?kind=runs
+  /api/status/history/export.csv?kind=events
 
 The runs and events endpoints accept `printer_id`, `from`, `to`,
 `q`, `page`, and `page_size`. Runs also accept `outcome`.
-Use an ISO date such as `2026-12-01` for date filters. Pages
-contain at most 100 records; each run's sample endpoint returns
-at most 500 samples. Keep port 8080 restricted to the trusted
-LAN. These endpoints do not require a login and must not be
-exposed to the public internet.
+Events also accept `state` and `type`. CSV exports use the same
+printer, date, and job-name filters; run exports also accept
+`outcome`, and event exports accept `state` and `type`. Use an
+ISO date such as `2026-12-01` for date filters. Pages contain at
+most 100 records; each run's sample endpoint returns at most 500
+samples. CSV files are UTF-8 with a spreadsheet-compatible BOM,
+have one header row, and neutralize formula-like text cells.
+Each download is limited to 10,000 rows; narrow the filters if
+the server rejects a larger export. On the History screen, the
+export buttons stay disabled while results load, after a failed
+search, and when more than 10,000 rows match. Keep port 8080 restricted to
+the trusted LAN. These endpoints do not require a login and must
+not be exposed to the public internet.
+
+LIVE STATUS SCREEN
+------------------
+
+The header shows how many printers are online and lists any
+printers with errors, paused jobs, or no reports. Error cards have
+a solid red outline, paused cards a dashed amber outline, and
+offline cards a dark dashed outline with "Not reporting".
+
+Use Card size to choose Fit all (all 29 printers on one TV screen),
+4 per row, or 2 per row. The dashboard remembers the choice in that
+browser.
+
+If status updates stop, an amber banner shows the time of the last
+good report and the reason. The cards are dimmed because they may
+be out of date. The dashboard retries every 5 seconds; select
+Retry now to try immediately.
+
+EXPORT HISTORY TO A SPREADSHEET
+-------------------------------
+The History view can download print runs and events as separate
+CSV files. Each file contains all records matching the selected
+filters, not just the rows visible on the current dashboard page.
+
+1. Open the dashboard and select **History**.
+2. Choose any printer, outcome/state, date range, or job-name
+   filters. Select **Search** to review the matching history.
+   The export buttons always match the results last shown by
+   Search. If you change a filter without selecting Search, the
+   exports still use the previous results.
+3. Select **Export print runs CSV** for one row per print run, or
+   **Export events CSV** for lifecycle events.
+4. The browser downloads the CSV file. Open it with Excel or
+   another spreadsheet program. The first row contains column
+   names; timestamps are UTC. The UTF-8 BOM helps spreadsheet
+   programs display names correctly.
+5. Each export can contain up to 10,000 rows. If it is larger,
+   select a printer or narrower date range and try again.
+
+On Windows PowerShell, you can also save a filtered export
+directly to your Downloads folder. This example exports print
+runs for printer 1 during December 2026:
+
+     $url = "http://127.0.0.1:8080/api/status/history/export.csv?kind=runs&printer_id=1&from=2026-12-01&to=2026-12-31"
+     Invoke-WebRequest -Uri $url -OutFile "$HOME\Downloads\printer-history-runs.csv"
+
+The export contains the same sanitized history shown by the
+dashboard. Job names and production history are private
+operational data; store downloaded spreadsheets accordingly.
+
+OPTIONAL GOOGLE WORKSPACE DRIVE UPLOAD
+--------------------------------------
+
+The host-side uploader can send a filtered CSV directly to a
+pre-existing Google Workspace Shared Drive folder. It is an
+operator-run command; it does not run in the background. The
+dashboard container never receives Google credentials.
+
+Ask the Google Workspace administrator to prepare the destination:
+
+  1. Create or choose a restricted Shared Drive folder for printer
+     history exports. Do not use a public folder or enable
+     "Anyone with the link".
+  2. In Google Cloud, enable the Google Drive API and create a
+     service account for this uploader. Download its JSON key
+     securely. If organization policy does not allow service
+     accounts or keys, stop and ask the administrator for an
+     approved authentication method; do not put credentials in
+     this repository or in chat.
+  3. Manually add the service account's email to the chosen Shared
+     Drive with only the role required to create/update files.
+     The uploader does not add members or change sharing access.
+  4. Copy the folder ID from the Shared Drive folder URL. The
+     uploader rejects targets that are not active Shared Drive
+     folders.
+
+On the Windows Beelink:
+
+  1. Save the downloaded JSON key outside the repository and
+     outside the Docker container. For example:
+
+       %LOCALAPPDATA%\clue-print\google-drive-service-account.json
+
+     Create the directory first if needed:
+
+       New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\clue-print" | Out-Null
+
+     Keep access limited to the dedicated dashboard Windows
+     account and the administrator. Never upload this key to
+     Google Drive.
+  2. Open PowerShell and go to the repository folder:
+
+       Set-Location C:\epd-farm-monitor
+
+  3. Create a separate Python environment for the optional
+     uploader and install its Google Drive library:
+
+       py -m venv "$env:LOCALAPPDATA\clue-print-drive-venv"
+       $DrivePython = "$env:LOCALAPPDATA\clue-print-drive-venv\Scripts\python.exe"
+       & $DrivePython -m pip install -r scripts\requirements-drive.txt
+
+     Repeat the install step only when updating the uploader
+     dependencies.
+  4. Set the key and folder for this PowerShell window. Replace
+     the example folder ID with the real ID from step 4 above:
+
+       $env:GOOGLE_APPLICATION_CREDENTIALS = "$env:LOCALAPPDATA\clue-print\google-drive-service-account.json"
+       $env:GOOGLE_DRIVE_FOLDER_ID = "REPLACE_WITH_SHARED_DRIVE_FOLDER_ID"
+
+  5. Manually push a filtered CSV. This example uploads December
+     print runs for printer 1:
+
+       & $DrivePython scripts\upload_history_to_drive.py --kind runs --printer-id 1 --from 2026-12-01 --to 2026-12-31
+
+     For lifecycle events, use `--kind events`; optionally add
+     `--state printing` or `--type print_completed`. You can also
+     filter runs with `--outcome completed` or search job names
+     with `--q "part name"`. Omit optional filters to export the
+     full retained range, up to 10,000 rows.
+  6. The command reports whether it created, updated, or skipped
+     the CSV snapshot. Open the configured Shared Drive folder
+     in a browser and open the CSV with Google Sheets if desired.
+
+On a Raspberry Pi, keep the service-account key in a private
+file under the operator's home directory, not in the repository
+or container. Create a private directory before copying the key
+there, and restrict it to the operator:
+
+     mkdir -p "$HOME/.config/clue-print"
+     chmod 700 "$HOME/.config/clue-print"
+
+After securely copying the downloaded key to the path below, set
+its file permissions:
+
+     chmod 600 "$HOME/.config/clue-print/google-drive-service-account.json"
+
+Install the optional dependency in a separate virtual
+environment and run the same uploader:
+
+     cd ~/clue-print
+     python3 -m venv "$HOME/.local/share/clue-print-drive-venv"
+     "$HOME/.local/share/clue-print-drive-venv/bin/python" -m pip install -r scripts/requirements-drive.txt
+     export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/clue-print/google-drive-service-account.json"
+     export GOOGLE_DRIVE_FOLDER_ID="REPLACE_WITH_SHARED_DRIVE_FOLDER_ID"
+     "$HOME/.local/share/clue-print-drive-venv/bin/python" scripts/upload_history_to_drive.py --kind events --from 2026-12-01 --to 2026-12-31
+
+DUPLICATE-PUSH PROTECTION
+-------------------------
+
+The uploader makes a snapshot for each export type and exact
+filter set. Re-running the same export does not append another
+copy of its rows: an unchanged CSV is skipped, and changed data
+updates the matching file. A local lock prevents two uploads from
+running at once on the same host. Only one host/operator should
+push to a destination folder at a time. If Drive search is
+incomplete or finds multiple matching files, the uploader stops
+instead of creating another file. Resolve an existing duplicate
+manually with the Workspace administrator before retrying.
+
+Use the same filters when refreshing a snapshot. Different
+filters intentionally create different files and can overlap in
+their rows; do not combine overlapping snapshots as if they were
+disjoint incremental records. The uploader never changes folder
+membership or sharing permissions, and it does not retry an
+uncertain upload automatically. If a command reports failure,
+check the Drive folder and then rerun the same command; the
+snapshot key prevents a repeated file for the same export.
 
 SAMPLE RATE AND RETENTION
 -------------------------
@@ -976,7 +1175,503 @@ If health is ready but no jobs appear:
 Keep the database and backups private. They are operational
 records even though the application redacts configured secrets.
 
-12. PROJECT CREDIT
+12. OPERATOR REFERENCE: COMMANDS, ADMIN CONTROLS, AND THE INTERFACE
+-------------------------------------------------------------------
+
+HOW THE INTERFACE WORKS
+-----------------------
+
+The dashboard opens to a read-only screen built for a TV or
+kiosk browser. A footer note reminds viewers that the page
+cannot start, pause, stop, or change any printer.
+
+Header. The top bar shows the title, a live farm summary,
+attention chips, the last update time, view tabs, and the card
+size control.
+
+- Farm summary: A colored dot and count report how many
+  configured printers are online, such as `24 of 29 printers
+  online`. If zero printers are online or status fails to load,
+  the dot switches to its error state.
+- Attention chips: Badges summarize printers that need
+  attention in three categories: errors (`1 error` or `<N>
+  errors`), offline (`<N> offline`), and paused (`<N> paused`).
+  If history recording fails, an extra `History not recording`
+  chip appears. When no printers need attention and history is
+  not down, the area shows `No printers need attention`.
+- Updated time and stale behavior: Normally the header
+  reads `Updated <HH:MM:SS>` in local time. If more than
+  15 seconds pass without a good report (three missed 5-second
+  refreshes), the text changes to `Last update <HH:MM:SS>` with
+  the elapsed age, the summary dot switches to error, and the
+  printer grid dims so viewers know the cards may be outdated.
+
+Stale-data banner and Retry now. Whenever live updates stop
+for more than 15 seconds, or if the first fetch fails, an amber
+status banner appears below the header. It displays the time of
+the last good report (if any), the reason updates failed, and a
+note that the dashboard retries every 5 seconds. Select Retry
+now to request a fresh update immediately; the button is
+disabled while a request is already running.
+
+Live status vs. History tabs. Select Live status to
+view the printer grid or History to search past jobs and
+events. Switching to History hides the Card size
+control, loads history on the first visit, and checks history
+recording health. When focus is on the tabs, press `ArrowRight`
+or `End` to open History, and `ArrowLeft` or `Home` to
+return to Live status.
+
+Card size control. Visible on the Live status tab,
+Card size offers three layouts:
+
+- Fit all (default): fits all configured printers on one
+  screen.
+- 4 per row: shows four larger cards per row.
+- 2 per row: shows two large cards per row.
+
+The choice is saved in that browser's local storage on that
+screen, so reloads keep the selected layout.
+
+Printer cards and states. Each card displays the printer
+name and a state badge that pairs a symbol with a text label.
+The dashboard uses six states:
+
+- Error (badge symbol `!`): solid red card outline.
+- Offline: dark dashed card outline. The card body shows
+  only `Not reporting. Check power and network.`
+- Paused: dashed amber card outline.
+- Printing, Finished, and Idle: identified by their
+  state badges.
+
+For online printers (all states except Offline), a card
+shows:
+
+- Job: current job name, when reported.
+- Progress and Remaining: progress bar, rounded percentage,
+  and remaining time (only for Printing and Paused).
+- Nozzle and Bed: rounded temperatures in degrees C.
+- Loaded materials: AMS slot chips showing material type,
+  sub-brand name, or `Empty`, with a left color bar matching
+  each spool's hex color when present.
+
+History view. Selecting History opens the print-history
+screen:
+
+- Recording-health line: At the top of the view, a status
+  dot and message report whether history is recording, when the
+  last update was saved, and how many days samples and events
+  are kept. It warns if more than 1,000 updates are queued or
+  if nothing has been saved for over 10 minutes. If recording
+  stops, it reports the error, notes that live status still
+  works, and recommends restarting the container or checking
+  free disk space.
+- Filters: Filter by Printer, Print run outcome
+  (`In progress`, `Completed`, `Failed`, `Stopped`,
+  `Interrupted`, `Replaced`), Event state (`Printing`,
+  `Paused`, `Finished`, `Error`, `Idle`, `Offline`), From
+  (UTC) and Through (UTC) dates, and Job name
+  contains (up to 120 characters). From must not be after
+  Through.
+- Search vs. pending-filter note: Changing any filter does
+  not update the tables automatically. The line `Filters
+  changed. Select Search to update the results and exports.`
+  appears until you select Search.
+- Clear filters: Resets all filter fields to blank and
+  immediately runs a search across all retained history.
+- Export buttons: Export print runs CSV and Export
+  events CSV download all records matching the last searched
+  filters, not just the current page, up to 10,000 rows per
+  file. Both buttons are disabled while history is loading,
+  after a failed search, or when more than 10,000 rows match
+  (narrow the printer or date range and select Search).
+- Print runs table and pagination: Lists up to 50 print
+  runs per page with `Started (UTC)`, `Printer`, `Model`,
+  `Job`, `Outcome`, `Progress`, and a View timeline button.
+  Use Previous and Next to move between pages. If older
+  records expire while paging, the view jumps to the last valid
+  page.
+- Recent events table: Appears below the runs table and
+  shows the 20 most recent matching lifecycle events with
+  `Time (UTC)`, `Printer`, `Event`, `State`, `Job`, and
+  `Progress`.
+
+Per-run "View timeline" window. Select View timeline on
+any print run row to open a modal dialog showing that job's
+recorded progress:
+
+- Summary: Shows sample count, recorded span, start-to-end
+  progress percentage, interruption counts (paused, error, and
+  offline periods, or `None recorded`), and peak nozzle
+  temperature.
+- Progress chart: Plots progress from 0% to 100% over UTC
+  time, with shaded background bands marking Paused,
+  Error, and Offline periods. Point dots appear when a
+  run has 80 or fewer samples.
+- Show recorded samples: Expands a table of every plotted
+  sample with `Time (UTC)`, `State`, `Progress`, `Remaining`,
+  `Nozzle`, and `Bed`.
+- Closing: Select Close, press `Esc`, or click outside
+  the window on the backdrop. Focus returns to the View
+  timeline button that opened it.
+- Limits and expiration: Each timeline loads at most 500
+  samples; if a run reaches 500 samples, a notice states that
+  only the first 500 are charted. Detailed samples expire
+  sooner than print-run summaries (90 days vs. 365 days by
+  default). For an older run whose samples have expired, the
+  window explains that no progress samples remain.
+
+COMMANDS
+--------
+
+Run host commands from the project folder containing
+`docker-compose.yml` (`C:\epd-farm-monitor` on Windows or
+`~/clue-print` on Raspberry Pi). On Raspberry Pi, prefix
+`docker compose` commands with `sudo` unless configured
+otherwise. On Windows, run the Python commands below with `py`
+in place of `python3`.
+
+Build and start from local source (dashboard host). Builds
+the image and starts or recreates the container in the
+background:
+
+     docker compose up -d --build
+
+Pull prebuilt multi-architecture image (dashboard host).
+Downloads the latest published image from GHCR (preferred on
+Raspberry Pi):
+
+     docker compose pull
+
+Start or apply environment changes (dashboard host). Starts
+the service using the current image and recreates the container
+if `docker-compose.yml` environment variables changed:
+
+     docker compose up -d
+
+Restart the running service (dashboard host). Reloads
+`./config/printers.json` without rebuilding the image:
+
+     docker compose restart bambu-farm-monitor
+
+Stop the service (dashboard host). Stops the container
+without removing it or its volumes (required before a history
+restore):
+
+     docker compose stop bambu-farm-monitor
+
+Stop and remove the container (dashboard host). Preserves
+the host config and `history-data` Docker volume. Never pass
+`-v`, which deletes Docker volumes including history data:
+
+     docker compose down
+
+Check container status and logs (dashboard host). Shows
+service state or the last 100 log lines (keep logs private):
+
+     docker compose ps
+     docker compose logs --tail=100 bambu-farm-monitor
+
+Lock printer config NTFS permissions (dashboard host,
+Windows PowerShell). Removes inherited ACLs on `printers.json`
+and grants read-only access to the service account plus full
+control to `NT AUTHORITY\SYSTEM` (CONSTRAINTS SEC-05). Both
+parameters default to the values shown:
+
+     .\scripts\lock_config_acl.ps1 -ConfigPath "C:\epd-farm-monitor\config\printers.json" -ServiceAccount "epd-dashboard"
+
+Validate printer config JSON (dashboard host). Checks
+syntax without verifying printer credentials.
+
+Windows PowerShell:
+
+     Get-Content .\config\printers.json -Raw | ConvertFrom-Json | Out-Null
+
+Raspberry Pi / Linux (plus setting private file permissions):
+
+     python3 -m json.tool config/printers.json > /dev/null
+     chmod 600 config/printers.json
+
+Back up the history database (runs `app.history_store`
+inside the running container, invoked from the dashboard host).
+Creates a WAL-consistent SQLite backup, verifies schema version
+and `PRAGMA integrity_check`, and copies it to the host:
+
+     docker compose exec -T bambu-farm-monitor python3 -m app.history_store backup /app/data/backups/history-<stamp>.sqlite3
+     docker compose cp bambu-farm-monitor:/app/data/backups/history-<stamp>.sqlite3 ./history-backups/
+
+Restore a history backup (runs `app.history_store` in a
+one-off container while the service is stopped, invoked from
+the dashboard host). Validates the backup before atomically
+replacing the live database and removing old WAL/SHM sidecars:
+
+     docker compose cp ./history-backups/history-<stamp>.sqlite3 bambu-farm-monitor:/app/data/restore.sqlite3
+     docker compose stop bambu-farm-monitor
+     docker compose run --rm --no-deps bambu-farm-monitor python3 -m app.history_store restore /app/data/restore.sqlite3
+     docker compose up -d
+     docker compose exec -T bambu-farm-monitor rm -f /app/data/restore.sqlite3
+
+Manually upload a history CSV to Google Drive (dashboard
+host only, using a separate host Python virtual environment
+with `scripts/requirements-drive.txt` installed). Per
+CONSTRAINTS OPS-05, this command is manual only, never
+scheduled, and never run inside the container. It locks local
+runs, validates the CSV, verifies the target is an active
+Shared Drive folder, and creates, updates, or skips the
+matching snapshot without changing sharing permissions:
+
+     & $DrivePython scripts\upload_history_to_drive.py --kind runs --printer-id 1 --from 2026-12-01 --to 2026-12-31
+
+Set up `$DrivePython`, the key path, and the folder ID first
+as described in OPTIONAL GOOGLE WORKSPACE DRIVE UPLOAD. On a
+Raspberry Pi, use the virtual environment's `python` path
+shown in that section.
+
+Supported flags from `scripts/upload_history_to_drive.py`:
+
+- `--kind {runs,events}` (required).
+- `--folder-id` (defaults to `GOOGLE_DRIVE_FOLDER_ID`).
+- `--credentials` (defaults to
+  `GOOGLE_APPLICATION_CREDENTIALS`).
+- `--api-url` (defaults to `http://127.0.0.1:8080`).
+- `--printer-id` (positive integer).
+- `--outcome` (`in_progress`, `completed`, `failed`, `stopped`,
+  `interrupted`, `replaced`; `--kind runs` only).
+- `--state` (`printing`, `paused`, `finished`, `error`, `idle`,
+  `offline`; `--kind events` only).
+- `--type` (`online`, `offline`, `print_started`, `paused`,
+  `resumed`, `print_completed`, `print_failed`,
+  `print_stopped`, `print_interrupted`, `state_changed`;
+  `--kind events` only).
+- `--from` and `--to` (UTC ISO date or timestamp).
+- `--q` (job name substring, up to 120 characters).
+
+Check read-only MQTT invariant (developer machine or CI,
+repo root). Scans all Python files via AST to verify SEC-01
+(at most one `.publish()` call, only in `app/mqtt_pushall.py`
+with `# APPROVED:P1S_PUSHALL`):
+
+     python3 scripts/check_readonly_mqtt.py
+
+Run runtime security audit (dashboard host or developer
+machine against a local running `epd-bambu-monitor` container
+on `http://127.0.0.1:8080`). Verifies SEC-02, SEC-03, and
+SEC-04: blocked routes return 403/404/405, host port 1984 is
+closed, and canary secrets from `config/printers.example.json`
+do not appear in status/history responses or container logs:
+
+     python3 scripts/security_audit.py
+
+Fetch pinned upstream overlay (developer machine, bash).
+Clones `neospektra/bambu-farm-monitor` at pinned commit
+`255880c` into `.upstream_tmp` and deletes forbidden upstream
+files (`scripts/install-windows.ps1`, `web/settings.html`,
+`web/setup.html`) per SEC-03 for maintainer review:
+
+     bash scripts/init_upstream_overlay.sh
+
+Run automated tests (developer machine or CI, repo root).
+Runs the pytest suite covering `test_drive_uploader.py`,
+`test_farm_scale.py`, `test_history_store.py`,
+`test_security_units.py`, `test_status_api.py`, and
+`test_ui_kiosk.py`:
+
+     python3 -m pytest
+
+Run a single test module by path, for example:
+
+     python3 -m pytest tests/test_status_api.py
+
+ADMINISTRATOR CONTROLS
+----------------------
+
+All configuration, retention, and service changes are made on
+the dashboard host, never through the web interface. No web
+settings pages or configuration write APIs exist (CONSTRAINTS
+SEC-03 and SEC-05).
+
+Printer configuration file. Printer definitions live on the
+host at `./config/printers.json` (`C:\epd-farm-monitor\config\
+printers.json` on Windows; `~/clue-print/config/printers.json`
+on Raspberry Pi). Docker Compose mounts this file read-only
+into the container at `/app/config/printers.json:ro`.
+
+Only authorized administrators or operators using the dedicated
+host account may edit `printers.json`. On Windows, NTFS ACLs
+restrict the file to `epd-dashboard` (read-only) and
+`NT AUTHORITY\SYSTEM` (full control) via
+`scripts/lock_config_acl.ps1`. On Raspberry Pi, keep permissions
+at `chmod 600`.
+
+Each JSON object requires a unique integer `id` plus text
+fields `name`, `model`, `ip` (`<printer-ip>`), `serial`
+(`<printer-serial>`), and `access_code` (`<access-code>`) taken
+from the approved inventory. Exclude retired printer *Freddie
+Printz Jr.* (OPS-02). Never commit `printers.json` to Git or
+edit `config/printers.example.json` with real data.
+
+Environment variables. Container settings are defined under
+`environment` in `docker-compose.yml`. Variables read directly
+by the Python code and their defaults:
+
+- `MAX_PRINTERS` (default `32`): maximum configured printers
+  loaded by `api/status_api.py` (must be `32` per OPS-01).
+- `HISTORY_DB_PATH` (default `/app/data/history.sqlite3`):
+  SQLite database path inside the container, backed by the
+  `history-data` Docker volume.
+- `HISTORY_ACTIVE_SAMPLE_SECONDS` (default `60`): seconds
+  between routine telemetry samples while printing or paused
+  (minimum `1`).
+- `HISTORY_IDLE_SAMPLE_SECONDS` (default `300`): seconds
+  between routine telemetry samples while not active
+  (minimum `1`).
+- `HISTORY_SAMPLE_RETENTION_DAYS` (default `90`): days to keep
+  detailed telemetry samples before automatic cleanup
+  (minimum `1`).
+- `HISTORY_EVENT_RETENTION_DAYS` (default `365`): days to keep
+  lifecycle events and finished print-run summaries before
+  automatic cleanup (minimum `1`).
+
+Additional container variables set in `docker-compose.yml`:
+
+- `FLASK_DEBUG` (`0`): keeps Flask debug mode disabled.
+- `PYTHONDONTWRITEBYTECODE` (`1`): suppresses `.pyc` files.
+- `TZ` (`America/New_York`): container time zone.
+
+Host-only environment variables read by
+`scripts/upload_history_to_drive.py` (never passed into the
+container):
+
+- `GOOGLE_APPLICATION_CREDENTIALS` (no default): path to the
+  Google service-account JSON key file on the host.
+- `GOOGLE_DRIVE_FOLDER_ID` (no default): destination Google
+  Workspace Shared Drive folder ID.
+
+Changing retention or sampling rates. Edit the
+`HISTORY_*` entries in `docker-compose.yml` on the host, save
+the file, and recreate the container so the new environment
+values take effect:
+
+     docker compose up -d
+
+Do not remove the `history-data` volume. Increasing retention
+later cannot restore records already removed by automatic
+cleanup.
+
+Restarting after changes.
+
+- After editing `config/printers.json`: validate JSON syntax,
+  reapply permissions (`lock_config_acl.ps1` or `chmod 600`),
+  and run `docker compose restart bambu-farm-monitor`.
+- After editing `docker-compose.yml` environment variables: run
+  `docker compose up -d`.
+- After pulling or changing application code or `Dockerfile`:
+  run `docker compose up -d --build` (or `docker compose pull`
+  then `docker compose up -d` for a published release).
+
+HIDDEN COMMANDS AND UNDOCUMENTED BEHAVIOR
+-----------------------------------------
+
+This dashboard has no hidden commands, no admin pages, no
+login screen, and no write or printer-control routes.
+CONSTRAINTS rules enforce this design:
+
+- SEC-01: MQTT is read-only. At most one `.publish()` call
+  exists (`app/mqtt_pushall.py`), limited to the info-only P1S
+  `pushall` request.
+- SEC-03: All `/api/config/*` routes, `settings.html`,
+  `setup.html`, `POST /api/status/reconnect`, and
+  `/api/status/mqtt-test/<id>` are removed or disabled.
+- SEC-04: `go2rtc` port `1984` is not published to the host
+  and `/api/` is not proxied.
+- SEC-05: Printer definitions come only from the mounted
+  read-only host file.
+
+Non-obvious behaviors that do exist:
+
+Read-only GET API endpoints. Every route below is GET-only
+on `http://<dashboard-ip>:8080` and can be opened directly in a
+browser or fetched with `curl` or `Invoke-RestMethod`:
+
+- `GET /api/status/printers`: returns the sanitized live status
+  JSON list for all configured printers (no query parameters).
+- `GET /api/status/printers/<printer_id>`: returns sanitized
+  live status JSON for one integer printer ID, or HTTP 404 (no
+  query parameters).
+- `GET /api/status/history/health`: returns history writer
+  availability, queue size, last recorded/cleanup times, and
+  retention days; returns HTTP 503 when unavailable (no query
+  parameters).
+- `GET /api/status/history/runs`: returns paginated print runs.
+  Query parameters: `printer_id`, `outcome`, `from`, `to`, `q`
+  (max 120 chars), `page` (`1`–`100000`, default `1`),
+  `page_size` (`1`–`100`, default `50`).
+- `GET /api/status/history/runs/<run_id>/samples`: returns up
+  to 500 chronological telemetry samples for one integer print
+  run ID (no query parameters).
+- `GET /api/status/history/events`: returns paginated lifecycle
+  events. Query parameters: `printer_id`, `type`, `state`,
+  `from`, `to`, `q` (max 120 chars), `page` (`1`–`100000`,
+  default `1`), `page_size` (`1`–`100`, default `50`).
+- `GET /api/status/history/export.csv`: downloads a UTF-8 CSV
+  (with BOM and formula-safe cells) of up to 10,000 matching
+  rows (HTTP 413 if exceeded). Query parameters: `kind` (`runs`
+  default, or `events`), `printer_id`, `from`, `to`, `q`;
+  `outcome` for `runs`; `state` and `type` for `events`.
+
+For `from` and `to`, date-only values (`YYYY-MM-DD`) are
+treated as UTC, and `to` includes the entire end date.
+
+Keyboard shortcuts.
+
+- Tab bar (Live status / History): `ArrowLeft` or
+  `Home` selects Live status; `ArrowRight` or `End` selects
+  History.
+- View timeline dialog: `Esc` closes the window and returns
+  focus to its opening button.
+- History filters: pressing `Enter` in a filter input submits
+  the search.
+
+Saved browser preferences. The browser stores only one
+setting, `localStorage` key `preferred-layout`, holding `auto`,
+`4`, or `2`. Older saved values map automatically (`1x1`,
+`2x1`, and `2x2` become `2`; `3x1` and `4x1` become `4`; other
+values fall back to `auto`). If browser storage is blocked, the
+chosen layout still works until reload.
+
+Automatic refresh intervals and timeouts.
+
+- Live status refreshes every 5 seconds with a 4-second request
+  timeout.
+- Freshness updates every 1 second; cards and header become
+  stale 15 seconds after the last good report.
+- History recording health refreshes every 60 seconds with a
+  4-second timeout. It warns if more than 1,000 updates are
+  queued or if no update has been saved for over 10 minutes.
+- History search and timeline sample requests use a 12-second
+  timeout.
+- Server-side MQTT clients reconnect automatically with a
+  1-to-60-second backoff.
+- History retention cleanup runs on startup and at most once
+  per hour when new updates are recorded.
+
+Automatic refresh on reconnect and tab visibility. When a
+background browser tab becomes visible again
+(`visibilitychange`) or the device regains network connectivity
+(`online`), the dashboard immediately refreshes both live
+status and history health without waiting for the next timer
+interval.
+
+KEEPING THIS REFERENCE CURRENT
+------------------------------
+
+Update this section in the same change whenever a command,
+flag, environment variable, configuration path, API route,
+query parameter, or screen behavior is added, removed, or
+changed. Do not merge code or operational script changes that
+leave this operator reference out of date.
+
+13. PROJECT CREDIT
 ------------------
 
 This is a hardened fork of neospektra's Bambu Farm Monitor by

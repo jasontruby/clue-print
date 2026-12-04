@@ -28,3 +28,6 @@
 - **T4.3:** Add GET-only, parameterized, paginated history APIs and the dashboard History view without adding MQTT publish operations.
 - **T4.4:** Add consistent backup/restore commands and granular Windows/Pi operator instructions; keep Google Workspace optional and outside the live write path.
 - **T4.5:** Test canary-secret redaction, read-only routes, 29-printer volume, restart/backup/restore, retention, and History UI behavior before deployment.
+- **T4.6:** Add filtered, spreadsheet-friendly CSV downloads for print runs and events; cap export size, neutralize formula cells, and document use.
+- **T4.7:** Add an optional operator-run Google Workspace Shared Drive uploader for validated CSV exports; keep credentials on the host and never manage Drive permissions or schedule uploads.
+- **T4.8:** Make operator pushes idempotent: serialize local runs, skip identical exports, update the matching filter snapshot, and fail closed on ambiguous Drive matches.
