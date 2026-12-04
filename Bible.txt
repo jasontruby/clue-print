@@ -1186,7 +1186,7 @@ The dashboard opens to a read-only screen built for a TV or
 kiosk browser. A footer note reminds viewers that the page
 cannot start, pause, stop, or change any printer.
 
-Header. The top bar shows the title (clue-print),
+Header. The top bar shows the clue-print logo,
 a live farm summary,
 attention chips, the last update time, view tabs, and the card
 size control.

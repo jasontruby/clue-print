@@ -31,6 +31,29 @@ body {
     text-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
 }
 
+/* Logo colours follow the theme: lines use the text colour and the printing
+   layer, hyphen and i-dot use the printers-online indicator red. */
+.farm-header h1.brand {
+    line-height: 0;
+}
+
+.brand-logo {
+    display: block;
+    height: 46px;
+    width: auto;
+    color: #ffffff;
+    filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.3));
+}
+
+.brand-logo .cp-accent,
+.brand-logo .cp-accent-stroke {
+    color: #ff4444;
+}
+
+.brand-logo .cp-ghost {
+    opacity: 0.55;
+}
+
 .farm-status {
     display: flex;
     flex-wrap: wrap;
@@ -174,6 +197,10 @@ input:focus-visible {
 }
 
 @media (max-width: 640px) {
+    .brand-logo {
+        height: 38px;
+    }
+
     .farm-header {
         grid-template-columns: minmax(0, 1fr);
     }

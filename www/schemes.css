@@ -255,6 +255,16 @@
     text-shadow: none;
 }
 
+:root[data-scheme] .brand-logo {
+    color: var(--cp-text);
+    filter: none;
+}
+
+:root[data-scheme] .brand-logo .cp-accent,
+:root[data-scheme] .brand-logo .cp-accent-stroke {
+    color: var(--cp-err);
+}
+
 :root[data-scheme] .farm-clear,
 :root[data-scheme] .farm-updated,
 :root[data-scheme] .layout-label,
