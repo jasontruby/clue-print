@@ -1256,6 +1256,26 @@ the agy terminal color schemes:
 The scheme choice is saved in that browser's local storage,
 like Card size.
 
+Sound alerts. Next to the Color scheme menu is a Sound alerts
+checkbox. It is off by default. When it is checked, the
+dashboard plays short sounds when printers change state:
+
+- A ring bell (the default notification tone) when a printer
+  goes into Error, Offline, or Paused.
+- A cheering crowd when a print finishes (Printing or Paused
+  to Finished).
+
+Each sound is under two seconds and plays at most once per
+refresh, even when several printers change. Nothing plays for
+the states already shown when the page loads. Checking the box
+plays the bell once as a test. The choice is saved in that
+browser's local storage. Browsers only allow sound after the
+page has been clicked once, so a kiosk screen should get one
+click after each reload, or start the browser with
+`--autoplay-policy=no-user-gesture-required`. The sound files
+are `www/assets/sounds/bell.mp3` and `cheer.mp3`. Rebuild them
+with `python scripts/generate_sounds.py`.
+
 Printer cards and states. Each card displays the printer
 name and a state badge that pairs a symbol with a text label.
 The dashboard uses six states:

@@ -439,6 +439,9 @@ async function refreshStatus() {
         hasRenderedPrinters = true;
         lastPrinters = printers;
         updateSummary(printers);
+        if (window.clueSounds) {
+            window.clueSounds.notify(printers, displayState);
+        }
     } catch (error) {
         lastFailure = error instanceof StatusError
             ? error.message

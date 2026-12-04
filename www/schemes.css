@@ -29,6 +29,19 @@
     font: inherit;
 }
 
+.display-settings .sound-toggle {
+    min-height: 36px;
+    cursor: pointer;
+}
+
+.display-settings input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: #ff4444;
+    cursor: pointer;
+}
+
 /* ---------- Scheme tokens ---------- */
 
 :root[data-scheme="dark"] {
@@ -453,6 +466,10 @@
     border-color: var(--cp-line);
     background: var(--cp-field);
     color: var(--cp-field-text);
+}
+
+:root[data-scheme] .display-settings input[type="checkbox"] {
+    accent-color: var(--cp-err);
 }
 
 :root[data-scheme] .history-field-hint {
