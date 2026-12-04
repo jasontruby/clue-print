@@ -16,6 +16,9 @@ def test_example_printer_config_covers_the_full_fleet_with_canary_values():
     assert all(printer["ip"].startswith("192.0.2.") for printer in printers)
     assert all(printer["serial"].startswith("DUMMY_SER_") for printer in printers)
     assert all(printer["access_code"].startswith("DUMMY") for printer in printers)
+    names = [printer["name"] for printer in printers]
+    assert len({name.lower() for name in names}) == len(names)
+    assert all(name.isascii() and name.isalnum() and len(name) <= 12 for name in names)
 
 
 def test_fleet_scale_and_status_counts(mock_29_printers):
