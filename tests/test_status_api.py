@@ -334,6 +334,34 @@ def test_mqtt_connect_callback_requests_full_status_only_for_p1s(monkeypatch):
     assert captured == []
 
 
+def test_partial_mqtt_reports_keep_fields_they_do_not_carry(monkeypatch):
+    monkeypatch.setattr(status_api, "printer_status", {1: {"connected": False}})
+    monkeypatch.setattr(status_api, "record_history", lambda printer_id: None)
+    userdata = {"printer_id": 1, "serial": "SERIAL_1", "model": "X1E"}
+
+    def report(fields):
+        message = MagicMock()
+        message.payload = json.dumps({"print": fields}).encode()
+        status_api.on_message(None, userdata, message)
+
+    report({
+        "gcode_state": "RUNNING", "gcode_file": "bracket.3mf", "mc_percent": 40,
+        "mc_remaining_time": 30, "nozzle_temper": 219.5, "nozzle_target_temper": 220,
+        "bed_temper": 54.8, "bed_target_temper": 55,
+    })
+    report({"mc_percent": 41, "nozzle_temper": 220.4})
+
+    current = status_api.printer_status[1]
+    assert current["print_status"] == "RUNNING"
+    assert current["print_file"] == "bracket.3mf"
+    assert current["print_progress"] == 41
+    assert current["nozzle_temp"] == 220.4
+    assert current["nozzle_target"] == 220
+    assert current["bed_temp"] == 54.8
+    assert current["bed_target"] == 55
+    assert current["print_time_remaining"] == 30
+
+
 def test_main_starts_status_server_without_waiting_for_mqtt_connections(monkeypatch):
     events = []
 

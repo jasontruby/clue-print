@@ -88,6 +88,31 @@ def test_history_sampling_is_rate_limited_but_records_state_changes(tmp_path):
         store.close()
 
 
+def test_history_skips_writes_for_reports_that_change_nothing_durable(tmp_path):
+    database = tmp_path / "history.sqlite3"
+    store = HistoryStore(database, active_sample_seconds=3600)
+    assert store.start()
+    try:
+        store.submit(status(progress_pct=10))
+        for nozzle in (209, 211, 210):
+            store.submit(status(progress_pct=10, nozzle_temp=nozzle))
+        store.submit(status(progress_pct=11))
+        wait_for_writes(store)
+
+        health = store.health()
+        assert health["updates_written"] == 2
+        assert health["updates_unchanged"] == 3
+        with closing(sqlite3.connect(database)) as connection:
+            assert connection.execute(
+                "SELECT progress_pct FROM printer_state"
+            ).fetchone()[0] == 11
+            assert connection.execute(
+                "SELECT last_progress_pct FROM print_runs"
+            ).fetchone()[0] == 11
+    finally:
+        store.close()
+
+
 def test_active_print_run_continues_across_process_restart(tmp_path):
     database = tmp_path / "history.sqlite3"
     first = HistoryStore(database)
