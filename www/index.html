@@ -4,13 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="version" content="3.4.0">
-    <title>Bambu Labs Farm Monitor</title>
+    <title>Print Print Revolution</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
     <div class="container">
         <header class="farm-header">
-            <h1>Bambu Labs Farm Monitor</h1>
+            <h1>Print Print Revolution</h1>
             <div class="farm-status">
                 <p class="farm-summary">
                     <span class="status-dot" id="status-indicator" aria-hidden="true"></span>
@@ -31,7 +31,7 @@
             </div>
             <div class="layout-controls" id="layout-controls" role="group" aria-labelledby="layout-label">
                 <span class="layout-label" id="layout-label">Card size</span>
-                <button type="button" class="layout-btn" data-layout="auto" aria-pressed="false">Fit all</button>
+                <button type="button" class="layout-btn" data-layout="auto" aria-pressed="false">Fit to screen</button>
                 <button type="button" class="layout-btn" data-layout="4" aria-pressed="false">4 per row</button>
                 <button type="button" class="layout-btn" data-layout="2" aria-pressed="false">2 per row</button>
             </div>
@@ -96,7 +96,9 @@
                 </label>
                 <label class="history-search-label">
                     Job name contains
-                    <input type="search" id="history-query" maxlength="120">
+                    <input type="search" id="history-query" maxlength="120"
+                           placeholder="bracket or *.3mf" aria-describedby="history-query-hint">
+                    <span class="history-field-hint" id="history-query-hint">Partial names match. Use * for any text and ? for one character.</span>
                 </label>
                 <div class="history-form-actions">
                     <button type="submit" class="history-search-button" id="history-search">Search</button>

@@ -172,6 +172,12 @@ def restore_database(backup_path, target_path):
     os.replace(temporary, target)
 
 
+def job_name_pattern(query):
+    """Build a partial-match LIKE pattern; `*` matches any text and `?` one character."""
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return "%" + escaped.replace("*", "%").replace("?", "_") + "%"
+
+
 class HistoryStore:
     def __init__(
         self,
@@ -296,7 +302,7 @@ class HistoryStore:
             params.append(outcome)
         if query:
             clauses.append("job_name LIKE ? ESCAPE '\\'")
-            params.append("%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+            params.append(job_name_pattern(query))
         if start_at:
             clauses.append("started_at >= ?")
             params.append(start_at)
@@ -358,7 +364,7 @@ class HistoryStore:
             params.append(state)
         if query:
             clauses.append("job_name LIKE ? ESCAPE '\\'")
-            params.append("%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+            params.append(job_name_pattern(query))
         if start_at:
             clauses.append("occurred_at >= ?")
             params.append(start_at)

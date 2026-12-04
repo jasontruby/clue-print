@@ -889,8 +889,9 @@ printers with errors, paused jobs, or no reports. Error cards have
 a solid red outline, paused cards a dashed amber outline, and
 offline cards a dark dashed outline with "Not reporting".
 
-Use Card size to choose Fit all (every printer on one TV screen),
-4 per row, or 2 per row. The dashboard remembers the choice in that
+Use Card size to choose Fit to screen (30 tiles fill one TV
+screen; any printers beyond 30 scroll below), 4 per row, or
+2 per row. The dashboard remembers the choice in that
 browser.
 
 If status updates stop, an amber banner shows the time of the last
@@ -1185,13 +1186,14 @@ The dashboard opens to a read-only screen built for a TV or
 kiosk browser. A footer note reminds viewers that the page
 cannot start, pause, stop, or change any printer.
 
-Header. The top bar shows the title, a live farm summary,
+Header. The top bar shows the title (Print Print Revolution),
+a live farm summary,
 attention chips, the last update time, view tabs, and the card
 size control.
 
 - Farm summary: A colored dot and count report how many
-  configured printers are online, such as `24 of 30 printers
-  online`. If zero printers are online or status fails to load,
+  configured printers are online, such as `24 printers
+  online`. Offline printers are counted in the offline chip. If zero printers are online or status fails to load,
   the dot switches to its error state.
 - Attention chips: Badges summarize printers that need
   attention in three categories: errors (`1 error` or `<N>
@@ -1225,8 +1227,11 @@ return to Live status.
 Card size control. Visible on the Live status tab,
 Card size offers three layouts:
 
-- Fit all (default): fits all configured printers on one
-  screen.
+- Fit to screen (default): sizes rows so 30 tiles fill one
+  TV screen (6 columns by 5 rows on a 1080p or 4K TV). Fleets
+  larger than 30 scroll down to the remaining tiles. Rows grow
+  instead of hiding details on short screens, and narrow
+  screens fall back to ordinary scrolling cards.
 - 4 per row: shows four larger cards per row.
 - 2 per row: shows two large cards per row.
 
@@ -1271,7 +1276,11 @@ screen:
   `Interrupted`, `Replaced`), Event state (`Printing`,
   `Paused`, `Finished`, `Error`, `Idle`, `Offline`), From
   (UTC) and Through (UTC) dates, and Job name
-  contains (up to 120 characters). From must not be after
+  contains (up to 120 characters). Job search matches partial,
+  case-insensitive filenames: `bracket` finds
+  `Bracket_v2_PLA.3mf`. Use `*` for any run of characters
+  (`brack*pla`, `*.gcode`) and `?` for exactly one character
+  (`bracket_v?_`). `%` and `_` are matched literally. From must not be after
   Through.
 - Search vs. pending-filter note: Changing any filter does
   not update the tables automatically. The line `Filters

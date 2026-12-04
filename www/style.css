@@ -833,6 +833,16 @@ footer p {
     grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
 }
 
+.grid-container.layout-auto.fit-rows {
+    /* Rows fill the screen but still grow rather than hide status details. */
+    grid-auto-rows: minmax(var(--fit-row-height), auto);
+}
+
+.grid-container.fit-rows .printer-card .printer-status {
+    gap: 6px;
+    padding: 8px 12px;
+}
+
 .grid-container.layout-4 {
     grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
 }
@@ -1049,6 +1059,11 @@ footer p {
 
 .history-search-label input {
     width: 100%;
+}
+
+.history-field-hint {
+    font-size: 0.75rem;
+    opacity: 0.8;
 }
 
 .history-export-actions {

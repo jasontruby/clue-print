@@ -20,6 +20,10 @@ const HISTORY_PAGE_SIZE = 50;
 const MAX_EXPORT_ROWS = 10000;
 const LAYOUTS = ["auto", "4", "2"];
 const LEGACY_LAYOUTS = { "1x1": "2", "2x1": "2", "2x2": "2", "3x1": "4", "4x1": "4" };
+// "Fit to screen" sizes rows so 30 tiles fill one screen; extra printers scroll below.
+const TILES_PER_SCREEN = 30;
+const FIT_MIN_COLUMNS = 5;
+const FIT_MIN_ROW_PX = 120;
 
 const STATE_META = {
     error: { label: "Error", glyph: "!", rank: 0 },
@@ -298,7 +302,7 @@ function updateSummary(printers) {
     indicator.classList.toggle("error", online === 0);
     document.getElementById("status-text").textContent = printers.length === 0
         ? "No printers configured"
-        : `${online} of ${printers.length} printers online`;
+        : `${online} ${online === 1 ? "printer" : "printers"} online`;
 
     const attention = document.getElementById("farm-attention");
     const chips = ATTENTION_STATES
@@ -323,6 +327,7 @@ function updateSummary(printers) {
         chips.push(clear);
     }
     attention.replaceChildren(...chips);
+    fitGridToScreen();
 }
 
 function updateHistoryPrinterOptions(printers) {
@@ -1001,6 +1006,29 @@ function setDashboardView(view) {
     }
     if (showHistory) {
         refreshHealth();
+    } else {
+        fitGridToScreen();
+    }
+}
+
+function fitGridToScreen() {
+    const grid = document.getElementById("printers-grid");
+    const style = window.getComputedStyle(grid);
+    const columns = style.gridTemplateColumns.split(" ").filter(Boolean).length;
+    let rowHeight = 0;
+    if (grid.classList.contains("layout-auto") && !grid.closest("[hidden]") && columns >= FIT_MIN_COLUMNS) {
+        const rows = Math.ceil(TILES_PER_SCREEN / columns);
+        const gap = parseFloat(style.rowGap) || 0;
+        const bottom = parseFloat(style.paddingBottom) || 0;
+        const top = grid.getBoundingClientRect().top + window.scrollY;
+        rowHeight = Math.floor((window.innerHeight - top - bottom - gap * (rows - 1)) / rows);
+    }
+    if (rowHeight >= FIT_MIN_ROW_PX) {
+        grid.style.setProperty("--fit-row-height", `${rowHeight}px`);
+        grid.classList.add("fit-rows");
+    } else {
+        grid.style.removeProperty("--fit-row-height");
+        grid.classList.remove("fit-rows");
     }
 }
 
@@ -1019,6 +1047,7 @@ function applyLayout(layout) {
     } catch {
         // Layout selection still works when browser storage is unavailable.
     }
+    fitGridToScreen();
 }
 
 function loadLayoutPreference() {
@@ -1080,6 +1109,12 @@ document.getElementById("run-dialog").addEventListener("close", () => {
 });
 
 loadLayoutPreference();
+window.addEventListener("resize", fitGridToScreen);
+if ("ResizeObserver" in window) {
+    const fitObserver = new ResizeObserver(fitGridToScreen);
+    fitObserver.observe(document.querySelector(".farm-header"));
+    fitObserver.observe(document.getElementById("status-banner"));
+}
 refreshStatus();
 refreshHealth();
 window.setInterval(refreshStatus, REFRESH_INTERVAL_MS);

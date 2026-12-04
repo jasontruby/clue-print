@@ -127,6 +127,30 @@ def test_history_search_escapes_wildcards_and_paginates(tmp_path):
         store.close()
 
 
+def test_history_job_search_supports_partial_names_and_wildcards(tmp_path):
+    store = HistoryStore(tmp_path / "history.sqlite3")
+    assert store.start()
+    try:
+        store.submit(status(job_name="Bracket_v2_PLA.3mf"))
+        wait_for_writes(store)
+        store.submit(status(id=2, name="Second printer", job_name="gear_housing_PETG.gcode"))
+        wait_for_writes(store)
+
+        def names(query):
+            return sorted(item["job_name"] for item in store.list_runs(query=query)["items"])
+
+        assert names("bracket") == ["Bracket_v2_PLA.3mf"]
+        assert names("brack*pla") == ["Bracket_v2_PLA.3mf"]
+        assert names("*.gcode") == ["gear_housing_PETG.gcode"]
+        assert names("bracket_v?_") == ["Bracket_v2_PLA.3mf"]
+        assert names("_v*_") == ["Bracket_v2_PLA.3mf"]
+        assert len(names("*")) == 2
+        assert names("bracket_v??_") == []
+        assert store.list_events(query="gear*petg")["total"] >= 1
+    finally:
+        store.close()
+
+
 def test_history_retention_removes_expired_samples_events_and_completed_runs(tmp_path):
     store = HistoryStore(
         tmp_path / "history.sqlite3",
