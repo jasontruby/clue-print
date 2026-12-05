@@ -1327,6 +1327,15 @@ click after each reload, or start the browser with
 are `www/assets/sounds/bell.mp3` and `cheer.mp3`. Rebuild them
 with `python scripts/generate_sounds.py`.
 
+Admin sign-in. The footer Admin button opens a password-only
+dialog. There is no user name field. Signing in lets an operator
+change the local admin password, and that change requires the
+previous password. The dialog cannot start, pause, stop, or
+change a printer, and it cannot turn camera hardware on. If the
+password is still the default, the dialog says so without
+showing the password. Change it before leaving the screen
+unattended. See LOCAL ADMIN PASSWORD below.
+
 Printer cards and states. Each card displays the printer
 name and a state badge that pairs a symbol with a text label.
 The dashboard uses six states:
@@ -1509,6 +1518,27 @@ replacing the live database and removing old WAL/SHM sidecars:
      docker compose up -d
      docker compose exec -T clue-print rm -f /app/data/restore.sqlite3
 
+Reset the local admin password (runs `app.admin_auth` inside
+the running container, invoked from the dashboard host). There
+is no user name. This restores the default password `password`.
+It does not change printers, camera hardware, or
+`printers.json`. Use it when the current admin password is
+lost. On Raspberry Pi, prefix `docker compose` with `sudo`:
+
+     docker compose exec -T clue-print python3 -m app.admin_auth reset-password
+
+Change the local admin password from the console. The command
+asks for the previous password and the new password and does
+not display them. It refuses the change when the previous
+password is wrong. Prefer the prompts. `--previous` and `--new`
+work when a prompt is not possible, but they can be saved in
+shell history:
+
+     docker compose exec -it clue-print python3 -m app.admin_auth change-password
+
+The same change is available from the Admin button after
+signing in. That form also requires the previous password.
+
 Manually upload a history CSV to Google Drive (dashboard
 host only, using a separate host Python virtual environment
 with `scripts/requirements-drive.txt` installed). Per
@@ -1571,6 +1601,7 @@ files (`scripts/install-windows.ps1`, `web/settings.html`,
 Run automated tests (developer machine or CI, repo root).
 Runs the pytest suite covering `test_drive_uploader.py`,
 `test_farm_scale.py`, `test_history_store.py`,
+`test_security_units.py`, `test_admin_auth.py`,
 `test_security_units.py`, `test_status_api.py`, and
 `test_ui_kiosk.py`:
 
@@ -1608,6 +1639,54 @@ from the approved inventory. Exclude retired printer *Freddie
 Printz Jr.* (OPS-02). Never commit `printers.json` to Git or
 edit `config/printers.example.json` with real data.
 
+LOCAL ADMIN PASSWORD
+--------------------
+
+The dashboard has a password-only local admin sign-in. There is
+no user name. Until it is changed, the password is `password`.
+Change it from the Admin button, or with the console
+`change-password` command. Both require the previous password.
+The `reset-password` command is the recovery path back to
+`password`. It must be run by someone who can already run
+Docker commands on the dashboard host.
+
+The password is stored as a salted hash on the `history-data`
+volume at `/app/data/admin_password.json`. It is not written to
+Git, API responses, or container logs. Recreating the container
+does not reset it. Restoring a history backup does not change
+it. Deleting the `history-data` volume removes the hash and
+returns the password to the default; use the reset command
+instead of deleting history.
+
+Signing in does not allow printer control. A request to enable
+camera hardware is still checked for admin permission and for a
+true or false requested state. The API then refuses the
+hardware operation while runtime compliance checks fail
+(CONSTRAINTS SEC-04; cameras are not approved). A valid admin
+sign-in does not remove those checks.
+
+Admin routes. These are the only write routes. Mutating
+requests must send the header `X-Admin-Request: 1`. The sign-in
+cookie is `HttpOnly`, `SameSite=Strict`, and limited to
+`/api/admin`. None of these routes return the password or its
+hash.
+
+- `GET /api/admin/session`: reports whether this browser is
+  signed in.
+- `POST /api/admin/session`: signs in with JSON `password`.
+- `DELETE /api/admin/session`: signs out.
+- `POST /api/admin/password`: changes the password. Requires a
+  current sign-in plus JSON `previous_password` and
+  `new_password`.
+- `POST /api/admin/services/camera`: checks admin permission
+  and that `enabled` is true or false, then refuses to start
+  camera hardware.
+
+Five wrong sign-in attempts lock the web form for 60 seconds.
+The console reset and change commands are not affected by that
+lock. Changing or resetting the password ends existing admin
+sign-in sessions.
+
 Environment variables. Container settings are defined under
 `environment` in `docker-compose.yml`. Variables read directly
 by the Python code and their defaults:
@@ -1619,6 +1698,9 @@ by the Python code and their defaults:
 - `HISTORY_DB_PATH` (default `/app/data/history.sqlite3`):
   SQLite database path inside the container, backed by the
   `history-data` Docker volume.
+- `ADMIN_AUTH_PATH` (default `/app/data/admin_password.json`):
+  salted admin password hash on the same volume. Leave it unset
+  in normal operation. Do not point it at a Git-tracked file.
 - `HISTORY_ACTIVE_SAMPLE_SECONDS` (default `60`): seconds
   between routine telemetry samples while printing or paused
   (minimum `1`).
@@ -1672,9 +1754,11 @@ Restarting after changes.
 HIDDEN COMMANDS AND UNDOCUMENTED BEHAVIOR
 -----------------------------------------
 
-This dashboard has no hidden commands, no admin pages, no
-login screen, and no write or printer-control routes.
-CONSTRAINTS rules enforce this design:
+This dashboard has no hidden commands and no printer-control
+routes. The footer Admin button is a password-only sign-in for
+the local admin password. It is not a printer settings page.
+`settings.html` and `setup.html` remain disabled. CONSTRAINTS
+rules enforce this design:
 
 - SEC-01: MQTT is read-only. At most one `.publish()` call
   exists (`app/mqtt_pushall.py`), limited to the info-only P1S
@@ -1689,9 +1773,11 @@ CONSTRAINTS rules enforce this design:
 
 Non-obvious behaviors that do exist:
 
-Read-only GET API endpoints. Every route below is GET-only
-on `http://<dashboard-ip>:8080` and can be opened directly in a
-browser or fetched with `curl` or `Invoke-RestMethod`:
+Read-only GET API endpoints. The status and history routes
+below are GET-only on `http://<dashboard-ip>:8080` and can be
+opened directly in a browser or fetched with `curl` or
+`Invoke-RestMethod`. The admin write routes are listed under
+LOCAL ADMIN PASSWORD and cannot change printers:
 
 - `GET /api/status/printers`: returns the sanitized live status
   JSON list for all configured printers (no query parameters).

@@ -231,11 +231,52 @@
                     <input type="checkbox" id="sound-alerts">
                     Sound alerts
                 </label>
+                <button type="button" class="admin-open" id="admin-open">Admin</button>
             </div>
         </footer>
+
+        <dialog class="admin-dialog" id="admin-dialog" aria-labelledby="admin-dialog-title">
+            <div class="admin-dialog-header">
+                <h2 id="admin-dialog-title">Local admin</h2>
+                <button type="button" class="admin-close" id="admin-close">Close</button>
+            </div>
+            <p class="admin-note">Password only. No user name. This sign-in cannot start, pause, stop, or change printers, and it cannot enable camera hardware.</p>
+            <p class="admin-message" id="admin-message" role="status"></p>
+            <div id="admin-signed-out">
+                <form id="admin-sign-in">
+                    <label for="admin-password">Admin password
+                        <input type="password" id="admin-password" name="password"
+                               autocomplete="current-password" required maxlength="128">
+                    </label>
+                    <button type="submit" id="admin-sign-in-button">Sign in</button>
+                </form>
+            </div>
+            <div id="admin-signed-in" hidden>
+                <p class="admin-warning" id="admin-default-warning" hidden>
+                    The admin password is still the default. Change it before leaving this screen.
+                </p>
+                <form id="admin-change">
+                    <label for="admin-previous">Previous password
+                        <input type="password" id="admin-previous" name="previous_password"
+                               autocomplete="current-password" required maxlength="128">
+                    </label>
+                    <label for="admin-new">New password
+                        <input type="password" id="admin-new" name="new_password"
+                               autocomplete="new-password" required maxlength="128">
+                    </label>
+                    <label for="admin-confirm">Confirm new password
+                        <input type="password" id="admin-confirm" name="confirm_password"
+                               autocomplete="new-password" required maxlength="128">
+                    </label>
+                    <button type="submit" id="admin-change-button">Change password</button>
+                </form>
+                <button type="button" id="admin-sign-out">Sign out</button>
+            </div>
+        </dialog>
     </div>
 
     <script src="sounds.js"></script>
     <script src="app.js"></script>
+    <script src="admin.js"></script>
 </body>
 </html>
