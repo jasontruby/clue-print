@@ -164,10 +164,11 @@ record inside braces { } for each printer. Put a comma between
 records, but not after the last record. Do not add comments or
 Markdown code fences to the file. They make it invalid JSON.
 
-All values beginning with Mock-, 192.0.2., DUMMY_SER_, or DUMMY in
-the example are placeholders. They will not connect to real
-printers. Replace every placeholder before starting the dashboard.
-Save the file in Notepad and close Notepad when finished.
+All sample entries in the example file (including names such as
+Bedslam and values beginning with 192.0.2., DUMMY_SER_, or DUMMY)
+are placeholders. They will not connect to real printers. Replace
+every placeholder before starting the dashboard. Save the file in
+Notepad and close Notepad when finished.
 
 5. CHECK THE FILE AND PROTECT IT
 --------------------------------
@@ -263,7 +264,10 @@ TcpTestSucceeded should be False. Port 1984 must not be opened or
 published. Keep TCP port 990 closed as well.
 
 The dashboard is read-only. Do not try to enable settings pages,
-configuration APIs, camera streams, or printer-control features.
+configuration APIs, or printer-control features. Cameras are
+disabled by default and may only be enabled through the host-side
+admin CLI after Anthony approves camera access and TCP port 322
+is opened (see Manage camera access in section 12).
 
 8. CHANGE PRINTER DETAILS LATER
 -------------------------------
@@ -363,7 +367,7 @@ history is lost:
   Set-Location C:\clue-print
   git pull
   docker volume create clue-print_history-data
-  docker run --rm --entrypoint sh -v epd-farm-monitor_history-data:/from:ro -v clue-print_history-data:/to ghcr.io/jasontruby/clue-print:latest -c "cp -a /from/. /to/"
+  docker run --rm --user root --entrypoint sh -v epd-farm-monitor_history-data:/from:ro -v clue-print_history-data:/to ghcr.io/jasontruby/clue-print:latest -c "cp -a /from/. /to/ && chown -R 1000:1000 /to"
   docker compose up -d --build
 
 Run "docker compose down" before "git pull"; the old Compose
@@ -380,14 +384,16 @@ After history is confirmed, the old volume can be removed:
 
 A Raspberry Pi installed in ~/clue-print already uses the
 clue-print_history-data volume and needs no move.
+
 10. RASPBERRY PI INSTALLATION
 -----------------------------
 
 The application is a small, headless web dashboard and MQTT status
-collector. It does not stream or transcode video. It can therefore
-run on a modest 64-bit Raspberry Pi, but it still needs enough
-memory and a reliable network connection for the full printer
-fleet.
+collector. Cameras are disabled by default, and when enabled the
+dashboard fetches on-demand snapshots rather than continuously
+transcoding fleet video. It can therefore run on a modest 64-bit
+Raspberry Pi, but it still needs enough memory and a reliable
+network connection for the full printer fleet.
 
 IMAGE ARCHITECTURES AND PI COMPATIBILITY
 ----------------------------------------
@@ -400,7 +406,8 @@ The release image contains three variants:
 
 Docker automatically chooses the matching variant when it pulls
 the image. The pinned Debian and go2rtc base images provide ARM64
-and ARMv7 variants. ARMv6 is not built.
+and ARMv7 variants (`go2rtc` remains stopped by default unless
+enabled by an administrator). ARMv6 is not built.
 
 Recommended Raspberry Pi models for a full-farm deployment:
 
@@ -639,9 +646,10 @@ HOW THE ARM IMAGE IS PUBLISHED
 The application code is Python, so it does not need a separate
 ARM-only source-code compilation. The Docker release builds
 architecture-specific layers and includes the matching go2rtc
-binary for each target. On every pull request, CI builds ARM64
-and ARMv7 images without publishing them. When a maintainer pushes
-a new version tag beginning with "v", the release workflow builds
+binary for each target (stopped by default until enabled through
+the host admin CLI). On every pull request, CI builds ARM64 and
+ARMv7 images without publishing them. When a maintainer pushes a
+new version tag beginning with "v", the release workflow builds
 and publishes AMD64, ARM64, and ARMv7 variants to GHCR.
 
 Maintainer release commands (use only after the change is merged
@@ -1212,6 +1220,13 @@ If the health check fails:
 
   - Check that the Docker-managed history volume is present and
     the Docker host has free disk space.
+  - If upgrading an existing deployment whose `history-data`
+    volume was created when the container ran as `root`, grant
+    ownership to the non-root `clueprint` user (UID/GID `1000`)
+    once while the service is stopped:
+
+      docker run --rm --user root --entrypoint chown -v clue-print_history-data:/app/data ghcr.io/jasontruby/clue-print:latest -R 1000:1000 /app/data
+
   - Do not delete the database. Make a backup before attempting
     repair or restore.
 
@@ -1326,6 +1341,27 @@ click after each reload, or start the browser with
 `--autoplay-policy=no-user-gesture-required`. The sound files
 are `www/assets/sounds/bell.mp3` and `cheer.mp3`. Rebuild them
 with `python scripts/generate_sounds.py`.
+
+Camera indicator and on-demand camera modal. The footer displays
+a read-only status label (`Cameras: Off` by default, or
+`Cameras: Enabled`). There is no toggle or setting in the web UI
+to enable or disable cameras (CONSTRAINTS SEC-03); camera access
+is controlled strictly from the host admin CLI.
+
+- While cameras are off (the default on fresh installs), no
+  Camera buttons appear on printer cards and the browser makes
+  zero snapshot requests.
+- When an administrator enables cameras on the host, online
+  RTSP-capable printers (`X1C`, `X1E`, `H2D`, `H2C`, `X2D`) show
+  a compact Camera button on their card. `P1S` units do not serve
+  RTSP on TCP port `322` and always remain status-only tiles
+  (NET-03). Offline printers also omit the Camera button.
+- Selecting Camera opens a read-only modal dialog showing
+  on-demand JPEG snapshots for that printer. Snapshots refresh
+  every 1.5 seconds while Live is active and pause automatically
+  when the browser tab is hidden or when you toggle Pause. Use
+  Refresh now for an immediate frame, and Close, `Esc`, or a
+  backdrop click to close the dialog and stop polling.
 
 Printer cards and states. Each card displays the printer
 name and a state badge that pairs a symbol with a text label.
@@ -1542,7 +1578,39 @@ Supported flags from `scripts/upload_history_to_drive.py`:
   `print_stopped`, `print_interrupted`, `state_changed`;
   `--kind events` only).
 - `--from` and `--to` (UTC ISO date or timestamp).
-- `--q` (job name substring, up to 120 characters).
+- `--q` (job name substring or `*`/`?` wildcard pattern, up to
+  120 characters).
+
+Manage camera access (host-side admin CLI only, invoked from the
+dashboard host). Cameras are strictly disabled by default on fresh
+installs (fail-closed if state is missing or unreadable) and
+cannot be toggled from the web UI (CONSTRAINTS SEC-03). Enabling
+cameras requires Anthony's approval and UniFi firewall access from
+the dashboard host to printer networks on TCP port `322` (NET-03).
+The enabled/disabled state persists across container restarts in
+`/app/data/camera_state.json` on the `clue-print_history-data`
+volume. Until enabled, `go2rtc` stays `STOPPED` (`autostart=false`);
+when enabled, it runs behind the log-redacting wrapper
+`app/go2rtc_runner.py` (`SEC-02`/`SEC-04`) using a container-local
+loopback config (`/tmp/go2rtc.runtime.yaml`, mode `0600`) that is
+deleted automatically on disable or shutdown.
+
+Windows PowerShell:
+
+     docker exec clue-print python3 -m app.camera_control status
+     docker exec clue-print python3 -m app.camera_control status --json
+     docker exec clue-print python3 -m app.camera_control enable --reason "Approved by Anthony (TCP 322 open)"
+     docker exec clue-print python3 -m app.camera_control disable --reason "Disabled by operator"
+
+Raspberry Pi / Linux:
+
+     sudo docker exec clue-print python3 -m app.camera_control status
+     sudo docker exec clue-print python3 -m app.camera_control enable --reason "Approved by Anthony (TCP 322 open)"
+     sudo docker exec clue-print python3 -m app.camera_control disable --reason "Disabled by operator"
+
+`status` and `enable`/`disable` never print printer IPs, serials,
+access codes, or `rtspx://` URLs (`SEC-02`). Changes take effect
+immediately without restarting `status-api`.
 
 Check read-only MQTT invariant (developer machine or CI,
 repo root). Scans all Python files via AST to verify SEC-01
@@ -1553,10 +1621,15 @@ with `# APPROVED:P1S_PUSHALL`):
 
 Run runtime security audit (dashboard host or developer
 machine against a local running `clue-print` container
-on `http://127.0.0.1:8080`). Verifies SEC-02, SEC-03, and
-SEC-04: blocked routes return 403/404/405, host port 1984 is
-closed, and canary secrets from `config/printers.example.json`
-do not appear in status/history responses or container logs:
+on `http://127.0.0.1:8080`). Verifies SEC-02, SEC-03, SEC-04,
+non-root execution (`id -u != 0`), and default-off camera state:
+blocked routes return 403/404/405, host port 1984 is closed,
+`/api/status/camera/state` reports `enabled: false`,
+`/api/status/printers/11/camera/snapshot` returns `403`,
+`POST /api/status/camera/state` returns `403`/`405`, and canary
+secrets from `config/printers.example.json` do not appear in
+status/history responses, `docker logs`, `/var/log/supervisor/*.log`,
+or `/var/log/nginx/*.log`:
 
      python3 scripts/security_audit.py
 
@@ -1569,12 +1642,15 @@ files (`scripts/install-windows.ps1`, `web/settings.html`,
      bash scripts/init_upstream_overlay.sh
 
 Run automated tests (developer machine or CI, repo root).
-Runs the pytest suite covering `test_drive_uploader.py`,
+Runs the pytest suite covering `test_agent_task_queries.py`,
+`test_camera_control.py`, `test_drive_uploader.py`,
 `test_farm_scale.py`, `test_history_store.py`,
-`test_security_units.py`, `test_status_api.py`, and
-`test_ui_kiosk.py`:
+`test_mcp_server.py`, `test_security_units.py`,
+`test_status_api.py`, and `test_ui_kiosk.py` (pass `-m "not e2e"`
+to skip the browser E2E test when no container is running on port
+8080):
 
-     python3 -m pytest
+     python3 -m pytest -m "not e2e"
 
 Run a single test module by path, for example:
 
@@ -1631,6 +1707,16 @@ by the Python code and their defaults:
 - `HISTORY_EVENT_RETENTION_DAYS` (default `365`): days to keep
   lifecycle events and finished print-run summaries before
   automatic cleanup (minimum `1`).
+- `CAMERA_STATE_PATH` (default `/app/data/camera_state.json`):
+  persistent JSON file storing the host-CLI camera enablement
+  state on the `history-data` Docker volume (fail-closed OFF if
+  missing or unreadable).
+- `GO2RTC_RUNTIME_CONFIG_PATH` (default `/tmp/go2rtc.runtime.yaml`):
+  ephemeral loopback-only `go2rtc` config generated (`0600`) only
+  while cameras are enabled and removed on disable/shutdown.
+- `GO2RTC_API_BASE` (default `http://127.0.0.1:1984`): container-
+  loopback `go2rtc` endpoint queried by `api/status_api.py` for
+  on-demand snapshots when cameras are enabled.
 
 Additional container variables set in `docker-compose.yml`:
 
@@ -1682,8 +1768,12 @@ CONSTRAINTS rules enforce this design:
 - SEC-03: All `/api/config/*` routes, `settings.html`,
   `setup.html`, `POST /api/status/reconnect`, and
   `/api/status/mqtt-test/<id>` are removed or disabled.
-- SEC-04: `go2rtc` port `1984` is not published to the host
-  and `/api/` is not proxied.
+- SEC-04: `go2rtc` is configured with `autostart=false` behind
+  the log-redacting wrapper `app/go2rtc_runner.py` (remaining
+  `STOPPED` unless enabled via the host admin CLI), binds only to
+  container `127.0.0.1:1984` (port `1984` is never published to
+  the host), and `/api/` and `/api/streams` are blocked (`403`)
+  in `nginx`.
 - SEC-05: Printer definitions come only from the mounted
   read-only host file.
 
@@ -1698,6 +1788,18 @@ browser or fetched with `curl` or `Invoke-RestMethod`:
 - `GET /api/status/printers/<printer_id>`: returns sanitized
   live status JSON for one integer printer ID, or HTTP 404 (no
   query parameters).
+- `GET /api/status/camera/state`: returns read-only camera
+  enablement status (`enabled`, `updated_at`, `supported_count`,
+  `unsupported_models`; no query parameters; write methods are
+  rejected with HTTP 403/405).
+- `GET /api/status/printers/<printer_id>/camera/snapshot`:
+  returns an on-demand `image/jpeg` camera snapshot (`Cache-Control:
+  no-store`, `X-Content-Type-Options: nosniff`) when cameras are
+  enabled and the printer model supports RTSP (`X1C`, `X1E`,
+  `H2D`, `H2C`, `X2D`). Returns HTTP 403 when cameras are
+  disabled, HTTP 404 for unknown printers or unsupported models
+  (`P1S`), and HTTP 503 when the camera feed is unavailable or
+  busy.
 - `GET /api/status/history/health`: returns history writer
   availability, queue size, last recorded/cleanup times, and
   retention days; returns HTTP 503 when unavailable (no query
@@ -1727,17 +1829,24 @@ Keyboard shortcuts.
 - Tab bar (Live status / History): `ArrowLeft` or
   `Home` selects Live status; `ArrowRight` or `End` selects
   History.
-- View timeline dialog: `Esc` closes the window and returns
-  focus to its opening button.
+- View timeline and Camera dialogs: `Esc` closes the window and
+  returns focus to its opening button.
 - History filters: pressing `Enter` in a filter input submits
   the search.
 
-Saved browser preferences. The browser stores only one
-setting, `localStorage` key `preferred-layout`, holding `auto`,
-`4`, or `2`. Older saved values map automatically (`1x1`,
-`2x1`, and `2x2` become `2`; `3x1` and `4x1` become `4`; other
-values fall back to `auto`). If browser storage is blocked, the
-chosen layout still works until reload.
+Saved browser preferences. The browser stores up to three
+display settings in `localStorage`:
+
+- `preferred-layout`: holds `auto`, `4`, or `2`. Older saved
+  values map automatically (`1x1`, `2x1`, and `2x2` become `2`;
+  `3x1` and `4x1` become `4`; other values fall back to `auto`).
+- `preferred-scheme`: holds the selected color scheme (`default`,
+  `adaptive`, `dark`, `light`, `tokyo-night`, `cb-dark`,
+  `cb-light`, `solarized-dark`, or `solarized-light`).
+- `sound-alerts`: holds `on` or `off` (default off).
+
+If browser storage is blocked, each choice still works until
+reload.
 
 Automatic refresh intervals and timeouts.
 
@@ -1834,6 +1943,7 @@ Environment variables (already set inside the container):
   `http://127.0.0.1:5001`.
 - `HISTORY_DB_PATH`: history database path. Default
   `/app/data/history.sqlite3`.
+
 KEEPING THIS REFERENCE CURRENT
 ------------------------------
 

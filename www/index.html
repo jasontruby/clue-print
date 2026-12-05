@@ -211,8 +211,37 @@
             </div>
         </dialog>
 
+        <dialog class="camera-dialog" id="camera-dialog" aria-labelledby="camera-dialog-title"
+                aria-describedby="camera-dialog-meta">
+            <div class="camera-dialog-header">
+                <div class="camera-dialog-heading">
+                    <div class="camera-dialog-title-row">
+                        <h2 id="camera-dialog-title" dir="auto">Printer camera</h2>
+                        <span class="camera-dialog-state" id="camera-dialog-state"></span>
+                    </div>
+                    <p class="camera-dialog-meta" id="camera-dialog-meta" dir="auto"></p>
+                </div>
+                <button type="button" class="camera-dialog-close" id="camera-dialog-close">Close</button>
+            </div>
+            <div class="camera-stage">
+                <img class="camera-feed" id="camera-feed" alt="" hidden>
+                <p class="camera-dialog-message" id="camera-dialog-message" role="status"></p>
+            </div>
+            <div class="camera-controls">
+                <div class="camera-control-actions">
+                    <button type="button" class="camera-control-btn" id="camera-auto-toggle" aria-pressed="true">Live</button>
+                    <button type="button" class="camera-control-btn" id="camera-refresh-btn">Refresh now</button>
+                </div>
+                <span class="camera-frame-time" id="camera-frame-time"></span>
+            </div>
+            <p class="camera-dialog-note">Read-only camera feed · Controlled from host admin console</p>
+        </dialog>
+
         <footer>
-            <p>Read-only view. This dashboard cannot start, pause, stop, or change printers.</p>
+            <div class="footer-meta">
+                <p>Read-only view. This dashboard cannot start, pause, stop, or change printers.</p>
+                <span id="camera-service-status" class="camera-service-status" data-camera-enabled="false">Cameras: Off</span>
+            </div>
             <div class="display-settings" role="group" aria-label="Display settings">
                 <label for="scheme-select">Color scheme
                     <select id="scheme-select">

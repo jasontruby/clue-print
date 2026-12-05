@@ -19,6 +19,8 @@ SAFE_PRINTER_FIELDS = frozenset({
     "ams_slots",
     "alerts",
     "last_updated",
+    "camera_supported",
+    "camera_enabled",
 })
 RTSP_URL = re.compile(r"rtspx?://\S+", re.IGNORECASE)
 

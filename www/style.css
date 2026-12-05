@@ -1578,6 +1578,261 @@ rect.run-band-offline {
     display: none;
 }
 
+/* On-demand camera button, modal, and read-only footer status */
+.camera-header-actions {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.camera-open-btn {
+    flex: 0 0 auto;
+    padding: 3px 9px;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.25);
+    color: #fff;
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.3;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s ease-out, border-color 0.15s ease-out;
+}
+
+.camera-open-btn:hover {
+    border-color: #fff;
+    background: rgba(255, 255, 255, 0.24);
+}
+
+.camera-dialog {
+    width: min(880px, calc(100vw - 32px));
+    max-height: calc(100vh - 32px);
+    margin: auto;
+    padding: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 12px;
+    background: #17305d;
+    color: #fff;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+
+.camera-dialog::backdrop {
+    background: rgba(5, 12, 28, 0.72);
+}
+
+.camera-dialog-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.camera-dialog-heading {
+    min-width: 0;
+}
+
+.camera-dialog-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+}
+
+.camera-dialog-heading h2 {
+    font-size: 1.3rem;
+    overflow-wrap: anywhere;
+}
+
+.camera-dialog-state {
+    display: inline-flex;
+    align-items: center;
+}
+
+.camera-dialog-meta {
+    margin-top: 4px;
+    color: #d7e3f7;
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+}
+
+.camera-dialog-close {
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 8px;
+    padding: 6px 12px;
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    font: inherit;
+    font-size: 0.85rem;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.camera-dialog-close:hover {
+    background: rgba(76, 175, 80, 0.55);
+}
+
+.camera-stage {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    max-height: 60vh;
+    margin-top: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 10px;
+    background: #0b1220;
+    overflow: hidden;
+}
+
+.camera-feed {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000;
+}
+
+.camera-feed[hidden] {
+    display: none;
+}
+
+.camera-dialog-message {
+    max-width: 90%;
+    padding: 12px 16px;
+    border-radius: 8px;
+    color: #e6eefc;
+    font-size: 0.95rem;
+    line-height: 1.4;
+    text-align: center;
+}
+
+.camera-feed:not([hidden]) + .camera-dialog-message {
+    position: absolute;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 6px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: rgba(11, 18, 32, 0.88);
+    color: #fff;
+    font-size: 0.85rem;
+}
+
+.camera-dialog-message[hidden] {
+    display: none;
+}
+
+.camera-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    margin-top: 12px;
+}
+
+.camera-control-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.camera-control-btn {
+    min-height: 36px;
+    padding: 6px 14px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s ease-out, border-color 0.15s ease-out;
+}
+
+.camera-control-btn:not(:disabled):hover {
+    background: rgba(255, 255, 255, 0.24);
+}
+
+.camera-control-btn[aria-pressed="true"] {
+    border-color: #7bd389;
+    background: #7bd389;
+    color: #08260f;
+    font-weight: 700;
+}
+
+.camera-control-btn[aria-pressed="true"]:not(:disabled):hover {
+    background: #92df9e;
+}
+
+.camera-control-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.camera-frame-time {
+    color: #d7e3f7;
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.camera-dialog-note {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.16);
+    color: #c5d6f2;
+    font-size: 0.8rem;
+}
+
+.footer-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px 12px;
+}
+
+.camera-service-status {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.18);
+    color: #d7e3f7;
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+
+.camera-service-status[data-camera-enabled="true"] {
+    border-color: #7bd389;
+    background: rgba(123, 211, 137, 0.2);
+    color: #d9f7df;
+}
+
+@media (max-width: 640px) {
+    .camera-dialog {
+        padding: 14px;
+    }
+
+    .camera-controls {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     *,
     *::before,

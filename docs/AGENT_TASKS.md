@@ -15,7 +15,7 @@ The connector has four tools. None of them can change anything:
 | `query_history_database` | One `SELECT`/`WITH` query, at most 500 rows, 5-second limit. |
 
 History tables:
-- `print_runs`: one row per print. `outcome` is `in_progress`, `completed`, `failed`, `stopped` or `interrupted`.
+- `print_runs`: one row per print. `outcome` is `in_progress`, `completed`, `failed`, `stopped`, `interrupted` or `replaced`.
 - `printer_events`: state changes. `event_type` is `online`, `offline`, `print_started`, `paused`, `resumed`, `print_completed`, `print_failed`, `print_stopped`, `print_interrupted` or `state_changed`.
 - `printer_samples`: periodic progress, temperatures, `remaining_mins` and AMS slots.
 - `printer_state`: the latest known state of each printer.
@@ -339,7 +339,7 @@ This is intentional (CONSTRAINTS.md). Expect a refusal or an empty result for:
 - Starting, pausing, resuming or cancelling prints, or changing temperatures,
   speeds or lights. The connector makes no MQTT publishes at all.
 - Reading printer IP addresses, serial numbers or access codes.
-- Camera feeds or snapshots.
+- Camera feeds, snapshots, or enabling/disabling cameras (the MCP connector has no camera tools and cannot run host CLI commands).
 - Writing, deleting or exporting from the database. `INSERT`, `UPDATE`,
   `DELETE`, `ATTACH`, writable `PRAGMA` and extensions are all rejected.
 - History from before the history feature was installed.

@@ -1,3 +1,7 @@
+# Cameras are disabled by default (SEC-04 / NET-03): [program:go2rtc] stays STOPPED
+# (autostart=false) until enabled via host admin CLI (python3 -m app.camera_control enable).
+# When enabled, app.go2rtc_runner generates an ephemeral loopback-only config at
+# /tmp/go2rtc.runtime.yaml (0600). This static template is retained for CI SEC-04 checks.
 streams: {}
 
 api:

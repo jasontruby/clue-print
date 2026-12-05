@@ -1,6 +1,7 @@
 "use strict";
 
 const STATUS_URL = "/api/status/printers";
+const CAMERA_STATE_URL = "/api/status/camera/state";
 const HISTORY_RUNS_URL = "/api/status/history/runs";
 const HISTORY_EVENTS_URL = "/api/status/history/events";
 const HISTORY_EXPORT_URL = "/api/status/history/export.csv";
@@ -8,6 +9,9 @@ const HISTORY_HEALTH_URL = "/api/status/history/health";
 const REFRESH_INTERVAL_MS = 5000;
 const REQUEST_TIMEOUT_MS = 4000;
 const HEALTH_INTERVAL_MS = 60000;
+const CAMERA_STATE_INTERVAL_MS = 30000;
+const CAMERA_REFRESH_INTERVAL_MS = 1500;
+const CAMERA_SNAPSHOT_TIMEOUT_MS = 6000;
 // The writer handles every status poll, so ten quiet minutes means it is stuck.
 const HEALTH_QUIET_MS = 10 * 60 * 1000;
 const HEALTH_BACKLOG = 1000;
@@ -61,6 +65,20 @@ let sampleRetentionDays = null;
 let healthInFlight = false;
 let runDialogRequestId = 0;
 let runDialogOpener = null;
+
+let cameraStateInFlight = false;
+let lastKnownCamerasEnabled = null;
+let lastAnyCardCameraEnabled = null;
+let cameraDialogPrinterId = null;
+let cameraDialogOpener = null;
+let cameraRequestId = 0;
+let cameraFetchController = null;
+let cameraRefreshTimer = null;
+let cameraObjectUrl = null;
+let cameraAutoRefresh = true;
+let cameraPollingBlocked = false;
+let cameraBlockReason = "";
+let cameraLastFrameAt = null;
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, {
     hour: "2-digit",
@@ -202,6 +220,16 @@ function makeStateBadge(state) {
     return badge;
 }
 
+function canOpenPrinterCamera(printer, state) {
+    const id = textOrEmpty(printer.id).trim();
+    return (
+        id !== "" &&
+        printer.camera_enabled === true &&
+        printer.camera_supported !== false &&
+        state !== "offline"
+    );
+}
+
 function createPrinterCard(printer) {
     const state = displayState(printer);
     const name = printerName(printer);
@@ -217,7 +245,20 @@ function createPrinterCard(printer) {
     title.dir = "auto";
     title.textContent = name;
     title.title = name;
-    header.append(title, makeStateBadge(state));
+    const headerActions = document.createElement("div");
+    headerActions.className = "camera-header-actions";
+    if (canOpenPrinterCamera(printer, state)) {
+        const cameraButton = document.createElement("button");
+        cameraButton.type = "button";
+        cameraButton.className = "camera-open-btn";
+        cameraButton.dataset.cameraPrinterId = String(printer.id);
+        cameraButton.textContent = "Camera";
+        cameraButton.setAttribute("aria-label", `Open camera for ${name}`);
+        cameraButton.addEventListener("click", () => openCameraDialog(printer, cameraButton));
+        headerActions.append(cameraButton);
+    }
+    headerActions.append(makeStateBadge(state));
+    header.append(title, headerActions);
 
     const details = document.createElement("div");
     details.className = "printer-status";
@@ -438,6 +479,14 @@ async function refreshStatus() {
         }
         hasRenderedPrinters = true;
         lastPrinters = printers;
+        const anyCameraEnabled = printers.some(
+            (printer) => printer.camera_enabled === true && printer.camera_supported !== false
+        );
+        if (lastAnyCardCameraEnabled !== null && anyCameraEnabled !== lastAnyCardCameraEnabled) {
+            refreshCameraServiceState();
+        }
+        lastAnyCardCameraEnabled = anyCameraEnabled;
+        syncOpenCameraDialog(printers);
         updateSummary(printers);
         if (window.clueSounds) {
             window.clueSounds.notify(printers, displayState);
@@ -978,6 +1027,488 @@ function closeRunDialog() {
     document.getElementById("run-dialog").close();
 }
 
+function cameraSnapshotUrl(printerId) {
+    return `${STATUS_URL}/${encodeURIComponent(String(printerId))}/camera/snapshot`;
+}
+
+function renderCameraServiceStatus(enabled, supportedCount) {
+    const status = document.getElementById("camera-service-status");
+    if (!status) {
+        return;
+    }
+    const isEnabled = enabled === true;
+    status.dataset.cameraEnabled = String(isEnabled);
+    status.textContent = isEnabled ? "Cameras: Enabled" : "Cameras: Off";
+    if (isEnabled && Number.isFinite(supportedCount)) {
+        status.title =
+            `On-demand cameras enabled (${supportedCount} supported ` +
+            `${supportedCount === 1 ? "printer" : "printers"}). Controlled from host admin console.`;
+    } else {
+        status.title = "Cameras are off by default. Controlled from host admin console.";
+    }
+}
+
+async function refreshCameraServiceState() {
+    if (cameraStateInFlight) {
+        return;
+    }
+    cameraStateInFlight = true;
+    try {
+        const data = await fetchJson(CAMERA_STATE_URL, REQUEST_TIMEOUT_MS);
+        if (data && typeof data === "object" && typeof data.enabled === "boolean") {
+            lastKnownCamerasEnabled = data.enabled;
+            renderCameraServiceStatus(data.enabled, toFiniteNumber(data.supported_count));
+        }
+    } catch {
+        // Tolerate fallback cleanly if the camera state endpoint is unavailable.
+        if (lastKnownCamerasEnabled === null) {
+            renderCameraServiceStatus(false, NaN);
+        }
+    } finally {
+        cameraStateInFlight = false;
+    }
+}
+
+function setCameraDialogMessage(text) {
+    const message = document.getElementById("camera-dialog-message");
+    if (!message) {
+        return;
+    }
+    message.textContent = text;
+    message.hidden = !text;
+}
+
+function updateCameraFrameTime(timestampMs) {
+    const label = document.getElementById("camera-frame-time");
+    if (!label) {
+        return;
+    }
+    if (timestampMs === null) {
+        label.textContent = cameraPollingBlocked ? "Feed stopped" : "Waiting for frame…";
+        return;
+    }
+    label.textContent = `Last frame ${timeFormatter.format(timestampMs)}`;
+}
+
+function updateCameraControls() {
+    const toggleBtn = document.getElementById("camera-auto-toggle");
+    const refreshBtn = document.getElementById("camera-refresh-btn");
+    if (toggleBtn) {
+        const active = cameraAutoRefresh && !cameraPollingBlocked;
+        toggleBtn.disabled = cameraPollingBlocked;
+        toggleBtn.setAttribute("aria-pressed", String(active));
+        toggleBtn.textContent = active ? "Live" : "Paused";
+        toggleBtn.setAttribute(
+            "aria-label",
+            active
+                ? "Live auto-refresh on; select to pause"
+                : "Auto-refresh paused; select to resume live refresh"
+        );
+    }
+    if (refreshBtn) {
+        refreshBtn.disabled = cameraPollingBlocked || cameraFetchController !== null;
+    }
+}
+
+function clearCameraRefreshTimer() {
+    if (cameraRefreshTimer !== null) {
+        window.clearTimeout(cameraRefreshTimer);
+        cameraRefreshTimer = null;
+    }
+}
+
+function abortCameraFetch() {
+    if (cameraFetchController) {
+        cameraFetchController.abort();
+        cameraFetchController = null;
+    }
+}
+
+function clearCameraFeedImage() {
+    const feed = document.getElementById("camera-feed");
+    if (feed) {
+        feed.hidden = true;
+        feed.removeAttribute("src");
+        feed.alt = "";
+    }
+    if (cameraObjectUrl) {
+        URL.revokeObjectURL(cameraObjectUrl);
+        cameraObjectUrl = null;
+    }
+}
+
+function formatCameraDialogMeta(printer, state) {
+    const parts = [];
+    const model = textOrEmpty(printer.model).trim();
+    if (model) {
+        parts.push(model);
+    }
+    if (state === "offline") {
+        parts.push("Printer offline");
+    } else {
+        const job = textOrEmpty(printer.job_name).trim();
+        if (job) {
+            if (state === "printing" || state === "paused") {
+                const pct = Math.max(0, Math.min(100, Math.round(Number(printer.progress_pct) || 0)));
+                parts.push(`${job} (${pct}%)`);
+            } else {
+                parts.push(job);
+            }
+        } else {
+            parts.push("No active job");
+        }
+    }
+    return parts.join(" · ");
+}
+
+function updateCameraDialogHeader(printer) {
+    const state = displayState(printer);
+    const name = printerName(printer);
+    document.getElementById("camera-dialog-title").textContent = name;
+    document.getElementById("camera-dialog-meta").textContent = formatCameraDialogMeta(printer, state);
+    document.getElementById("camera-dialog-state").replaceChildren(makeStateBadge(state));
+    return state;
+}
+
+function currentCameraPrinter() {
+    if (cameraDialogPrinterId === null) {
+        return null;
+    }
+    const targetId = String(cameraDialogPrinterId);
+    return lastPrinters.find((printer) => String(printer.id) === targetId) || null;
+}
+
+function canScheduleCameraRefresh() {
+    const dialog = document.getElementById("camera-dialog");
+    return Boolean(
+        dialog &&
+        dialog.open &&
+        cameraDialogPrinterId !== null &&
+        cameraAutoRefresh &&
+        !cameraPollingBlocked &&
+        !document.hidden
+    );
+}
+
+function scheduleCameraRefresh() {
+    clearCameraRefreshTimer();
+    if (!canScheduleCameraRefresh()) {
+        return;
+    }
+    cameraRefreshTimer = window.setTimeout(() => {
+        cameraRefreshTimer = null;
+        if (canScheduleCameraRefresh()) {
+            fetchCameraSnapshot();
+        }
+    }, CAMERA_REFRESH_INTERVAL_MS);
+}
+
+function stopCameraPolling(message, reason = "") {
+    cameraPollingBlocked = true;
+    cameraBlockReason = reason;
+    cameraRequestId += 1;
+    clearCameraRefreshTimer();
+    abortCameraFetch();
+    clearCameraFeedImage();
+    cameraLastFrameAt = null;
+    setCameraDialogMessage(message);
+    updateCameraFrameTime(null);
+    updateCameraControls();
+}
+
+async function fetchCameraSnapshot() {
+    const dialog = document.getElementById("camera-dialog");
+    if (!dialog || !dialog.open || cameraDialogPrinterId === null || cameraPollingBlocked) {
+        return;
+    }
+    const printerId = cameraDialogPrinterId;
+    clearCameraRefreshTimer();
+    abortCameraFetch();
+
+    const requestId = ++cameraRequestId;
+    const controller = new AbortController();
+    cameraFetchController = controller;
+    let timedOut = false;
+    const timeoutTimer = window.setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+    }, CAMERA_SNAPSHOT_TIMEOUT_MS);
+
+    updateCameraControls();
+    if (!cameraObjectUrl) {
+        setCameraDialogMessage("Loading camera frame…");
+    }
+
+    try {
+        const response = await fetch(cameraSnapshotUrl(printerId), {
+            cache: "no-store",
+            signal: controller.signal,
+        });
+        if (requestId !== cameraRequestId || !dialog.open) {
+            return;
+        }
+        if (response.status === 403) {
+            stopCameraPolling(
+                "Cameras are disabled by the host administrator. Enable cameras from the host admin console.",
+                "disabled"
+            );
+            lastKnownCamerasEnabled = false;
+            renderCameraServiceStatus(false, NaN);
+            refreshCameraServiceState();
+            return;
+        }
+        if (response.status === 404) {
+            stopCameraPolling(
+                "Camera feed is not supported for this printer.",
+                "unsupported"
+            );
+            return;
+        }
+        if (!response.ok) {
+            const detail = response.status === 503 ? await readServerError(response) : "";
+            if (requestId !== cameraRequestId || !dialog.open) {
+                return;
+            }
+            const baseMessage = (detail || "Camera feed is currently unavailable").replace(/\.$/, "");
+            const suffix = cameraAutoRefresh
+                ? " Retrying automatically…"
+                : " Select Refresh now to try again.";
+            setCameraDialogMessage(
+                cameraObjectUrl
+                    ? `Latest frame unavailable (${baseMessage}).${suffix}`
+                    : `${baseMessage}.${suffix}`
+            );
+            return;
+        }
+        const contentType = (response.headers.get("content-type") || "").toLowerCase();
+        if (!contentType.startsWith("image/jpeg")) {
+            setCameraDialogMessage(
+                cameraAutoRefresh
+                    ? "Camera returned an unexpected response. Retrying automatically…"
+                    : "Camera returned an unexpected response. Select Refresh now to try again."
+            );
+            return;
+        }
+        const blob = await response.blob();
+        if (requestId !== cameraRequestId || !dialog.open) {
+            return;
+        }
+        if (!blob || blob.size === 0) {
+            setCameraDialogMessage(
+                cameraAutoRefresh
+                    ? "Camera returned an empty frame. Retrying automatically…"
+                    : "Camera returned an empty frame. Select Refresh now to try again."
+            );
+            return;
+        }
+
+        const nextUrl = URL.createObjectURL(blob);
+        const previousUrl = cameraObjectUrl;
+        cameraObjectUrl = nextUrl;
+
+        const feed = document.getElementById("camera-feed");
+        const printer = currentCameraPrinter();
+        feed.alt = printer
+            ? `Live camera snapshot from ${printerName(printer)}`
+            : "Live printer camera snapshot";
+        feed.src = nextUrl;
+        feed.hidden = false;
+        if (previousUrl) {
+            URL.revokeObjectURL(previousUrl);
+        }
+
+        cameraLastFrameAt = Date.now();
+        updateCameraFrameTime(cameraLastFrameAt);
+        setCameraDialogMessage("");
+    } catch (error) {
+        if (requestId !== cameraRequestId || !dialog.open) {
+            return;
+        }
+        if (error && error.name === "AbortError" && !timedOut) {
+            return;
+        }
+        const reason = timedOut
+            ? "Camera feed timed out"
+            : navigator.onLine === false
+                ? "This screen has no network connection"
+                : "Camera feed is currently unavailable";
+        const suffix = cameraAutoRefresh
+            ? " Retrying automatically…"
+            : " Select Refresh now to try again.";
+        setCameraDialogMessage(
+            cameraObjectUrl
+                ? `Latest frame unavailable (${reason}).${suffix}`
+                : `${reason}.${suffix}`
+        );
+    } finally {
+        window.clearTimeout(timeoutTimer);
+        if (cameraFetchController === controller) {
+            cameraFetchController = null;
+        }
+        if (requestId === cameraRequestId && dialog.open) {
+            updateCameraControls();
+            scheduleCameraRefresh();
+        }
+    }
+}
+
+function syncOpenCameraDialog(printers) {
+    const dialog = document.getElementById("camera-dialog");
+    if (!dialog || !dialog.open || cameraDialogPrinterId === null) {
+        return;
+    }
+    const targetId = String(cameraDialogPrinterId);
+    const printer = printers.find((item) => String(item.id) === targetId);
+    if (!printer) {
+        stopCameraPolling("This printer is no longer listed on the dashboard.", "missing");
+        return;
+    }
+    const state = updateCameraDialogHeader(printer);
+    if (printer.camera_supported === false) {
+        if (!cameraPollingBlocked || cameraBlockReason !== "unsupported") {
+            stopCameraPolling("Camera feed is not supported for this printer.", "unsupported");
+        }
+        return;
+    }
+    if (printer.camera_enabled !== true) {
+        if (!cameraPollingBlocked || cameraBlockReason !== "disabled") {
+            stopCameraPolling(
+                "Cameras have been disabled by the host administrator.",
+                "disabled"
+            );
+            lastKnownCamerasEnabled = false;
+            renderCameraServiceStatus(false, NaN);
+            refreshCameraServiceState();
+        }
+        return;
+    }
+    if (state === "offline") {
+        if (!cameraPollingBlocked || cameraBlockReason !== "offline") {
+            stopCameraPolling(
+                "Printer is offline. Camera feed is unavailable while offline.",
+                "offline"
+            );
+        }
+        return;
+    }
+    if (
+        printer.camera_enabled === true &&
+        cameraPollingBlocked &&
+        (cameraBlockReason === "offline" || cameraBlockReason === "disabled")
+    ) {
+        cameraPollingBlocked = false;
+        cameraBlockReason = "";
+        updateCameraFrameTime(cameraLastFrameAt);
+        updateCameraControls();
+        if (canScheduleCameraRefresh()) {
+            fetchCameraSnapshot();
+        } else {
+            setCameraDialogMessage("Camera available. Select Refresh now or Live to load frames.");
+        }
+    }
+}
+
+function openCameraDialog(printer, opener) {
+    const dialog = document.getElementById("camera-dialog");
+    if (!dialog) {
+        return;
+    }
+    clearCameraRefreshTimer();
+    abortCameraFetch();
+    clearCameraFeedImage();
+
+    cameraRequestId += 1;
+    cameraDialogPrinterId = printer.id;
+    cameraDialogOpener = opener || null;
+    cameraAutoRefresh = true;
+    cameraPollingBlocked = false;
+    cameraBlockReason = "";
+    cameraLastFrameAt = null;
+
+    const state = updateCameraDialogHeader(printer);
+    updateCameraFrameTime(null);
+    updateCameraControls();
+
+    if (!dialog.open) {
+        dialog.showModal();
+    }
+
+    if (printer.camera_supported === false) {
+        stopCameraPolling("Camera feed is not supported for this printer.", "unsupported");
+        return;
+    }
+    if (printer.camera_enabled !== true) {
+        stopCameraPolling(
+            "Cameras are disabled by the host administrator. Enable cameras from the host admin console.",
+            "disabled"
+        );
+        return;
+    }
+    if (state === "offline") {
+        stopCameraPolling("Printer is offline. Camera feed is unavailable while offline.", "offline");
+        return;
+    }
+    fetchCameraSnapshot();
+}
+
+function closeCameraDialog() {
+    const dialog = document.getElementById("camera-dialog");
+    if (dialog && dialog.open) {
+        dialog.close();
+    }
+}
+
+function restoreCameraDialogFocus(opener, printerId) {
+    if (opener && opener.isConnected) {
+        opener.focus();
+        return;
+    }
+    if (printerId !== null && printerId !== undefined) {
+        const targetId = String(printerId);
+        for (const button of document.querySelectorAll(".camera-open-btn")) {
+            if (button.dataset.cameraPrinterId === targetId) {
+                button.focus();
+                return;
+            }
+        }
+    }
+}
+
+function handleCameraDialogClose() {
+    const closingPrinterId = cameraDialogPrinterId;
+    const opener = cameraDialogOpener;
+    cameraRequestId += 1;
+    cameraDialogPrinterId = null;
+    cameraDialogOpener = null;
+    cameraPollingBlocked = false;
+    cameraBlockReason = "";
+    cameraLastFrameAt = null;
+    clearCameraRefreshTimer();
+    abortCameraFetch();
+    clearCameraFeedImage();
+    setCameraDialogMessage("");
+    const frameTime = document.getElementById("camera-frame-time");
+    if (frameTime) {
+        frameTime.textContent = "";
+    }
+    restoreCameraDialogFocus(opener, closingPrinterId);
+}
+
+function handleCameraVisibilityChange() {
+    const dialog = document.getElementById("camera-dialog");
+    if (!dialog || !dialog.open || cameraDialogPrinterId === null || cameraPollingBlocked) {
+        return;
+    }
+    if (document.hidden) {
+        cameraRequestId += 1;
+        clearCameraRefreshTimer();
+        abortCameraFetch();
+        updateCameraControls();
+    } else if (cameraAutoRefresh) {
+        fetchCameraSnapshot();
+    }
+}
+
 function submitHistorySearch() {
     const filters = readHistoryFilters();
     const message = document.getElementById("history-message");
@@ -1110,6 +1641,58 @@ document.getElementById("run-dialog").addEventListener("close", () => {
     }
     runDialogOpener = null;
 });
+document.getElementById("camera-dialog-close").addEventListener("click", closeCameraDialog);
+document.getElementById("camera-dialog").addEventListener("click", (event) => {
+    if (event.target !== event.currentTarget) {
+        return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const outside =
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom;
+    if (outside) {
+        closeCameraDialog();
+    }
+});
+document.getElementById("camera-dialog").addEventListener("close", handleCameraDialogClose);
+document.getElementById("camera-auto-toggle").addEventListener("click", () => {
+    if (cameraPollingBlocked) {
+        return;
+    }
+    cameraAutoRefresh = !cameraAutoRefresh;
+    if (!cameraAutoRefresh) {
+        cameraRequestId += 1;
+        clearCameraRefreshTimer();
+        abortCameraFetch();
+        updateCameraControls();
+        if (!cameraObjectUrl) {
+            setCameraDialogMessage("Auto-refresh paused. Select Refresh now to load a frame.");
+        }
+    } else {
+        updateCameraControls();
+        fetchCameraSnapshot();
+    }
+});
+document.getElementById("camera-refresh-btn").addEventListener("click", () => {
+    if (cameraPollingBlocked) {
+        return;
+    }
+    fetchCameraSnapshot();
+});
+document.getElementById("camera-feed").addEventListener("error", () => {
+    const dialog = document.getElementById("camera-dialog");
+    if (!dialog || !dialog.open || !cameraObjectUrl) {
+        return;
+    }
+    clearCameraFeedImage();
+    setCameraDialogMessage(
+        cameraAutoRefresh
+            ? "Camera frame could not be displayed. Retrying automatically…"
+            : "Camera frame could not be displayed. Select Refresh now to try again."
+    );
+});
 
 loadLayoutPreference();
 window.addEventListener("resize", fitGridToScreen);
@@ -1120,17 +1703,30 @@ if ("ResizeObserver" in window) {
 }
 refreshStatus();
 refreshHealth();
+refreshCameraServiceState();
 window.setInterval(refreshStatus, REFRESH_INTERVAL_MS);
 window.setInterval(refreshHealth, HEALTH_INTERVAL_MS);
+window.setInterval(refreshCameraServiceState, CAMERA_STATE_INTERVAL_MS);
 window.setInterval(renderFreshness, 1000);
 // Browsers slow timers in background tabs; catch up as soon as the screen is shown.
 document.addEventListener("visibilitychange", () => {
+    handleCameraVisibilityChange();
     if (document.visibilityState === "visible") {
         refreshStatus();
         refreshHealth();
+        refreshCameraServiceState();
     }
 });
 window.addEventListener("online", () => {
     refreshStatus();
     refreshHealth();
+    refreshCameraServiceState();
+    if (canScheduleCameraRefresh() && cameraFetchController === null) {
+        fetchCameraSnapshot();
+    }
+});
+window.addEventListener("pagehide", () => {
+    clearCameraRefreshTimer();
+    abortCameraFetch();
+    clearCameraFeedImage();
 });

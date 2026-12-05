@@ -42,7 +42,7 @@ jobs:
             fi
           done
 
-      - name: SEC-04 & OPS-01 - Audit docker-compose.yml ports and scale floor
+      - name: SEC-04 & OPS-01 - Audit docker-compose.yml ports, supervisord, and scale floor
         run: |
           if grep -qE '^\s*-\s*"?1984:' docker-compose.yml; then
             echo "FAIL (SEC-04): Host port 1984 is exposed in docker-compose.yml"
@@ -60,6 +60,148 @@ jobs:
             echo "FAIL (OPS-01): MAX_PRINTERS=unlimited missing from docker-compose.yml"
             exit 1
           }
+
+      - name: Hardening & NET-01 - Audit non-root container, gated go2rtc, port 990 absence, and WSGI loopback bind
+        run: |
+          user_lines=$(grep -iE '^\s*USER\s+' Dockerfile || true)
+          if [ -z "$user_lines" ]; then
+            echo "FAIL: Dockerfile must declare a non-root USER"
+            exit 1
+          fi
+          if printf '%s\n' "$user_lines" | grep -iqE '^\s*USER\s+(root|0)([:\s]|$)'; then
+            echo "FAIL: Dockerfile must not use USER root or USER 0"
+            exit 1
+          fi
+          if grep -iqE '^\s*user\s*=\s*(root|0)(\s|$|;|#)' supervisord.conf; then
+            echo "FAIL: supervisord.conf must not configure user=root"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import ast
+          import configparser
+          import pathlib
+          import re
+          import sys
+
+          failures = []
+
+          # 1. SEC-04: [program:go2rtc] in supervisord.conf is allowed only when
+          #    autostart=false and command runs python3 -m app.go2rtc_runner (never raw go2rtc).
+          sup = configparser.ConfigParser()
+          sup.read("supervisord.conf", encoding="utf-8")
+          if sup.has_section("program:config-api"):
+              failures.append("SEC-03: [program:config-api] must not exist in supervisord.conf")
+          if sup.has_section("program:go2rtc"):
+              autostart = sup.get("program:go2rtc", "autostart", fallback="true").strip().lower()
+              command = sup.get("program:go2rtc", "command", fallback="").strip()
+              if autostart != "false":
+                  failures.append(f"SEC-04: [program:go2rtc] must set autostart=false (found: {autostart!r})")
+              if not re.search(r"\bpython3\b.*\s-m\s+app\.go2rtc_runner(?:\s|$)", command) or "/go2rtc" in command:
+                  failures.append(f"SEC-04: [program:go2rtc] must run python3 -m app.go2rtc_runner (found: {command!r})")
+
+          # 2. docker-compose.yml must set cap_drop: [ALL] and security_opt: [no-new-privileges:true]
+          compose_lines = pathlib.Path("docker-compose.yml").read_text(encoding="utf-8").splitlines()
+          def has_yaml_list_value(lines, key, expected):
+              in_block = False
+              block_indent = None
+              inline_re = re.compile(rf"^\s*{re.escape(key)}\s*:\s*\[([^\]]*)\]")
+              key_re = re.compile(rf"^(\s*){re.escape(key)}\s*:\s*$")
+              for raw in lines:
+                  code = re.sub(r"(^|\s)#.*$", "", raw).rstrip()
+                  if not code.strip():
+                      continue
+                  m_inline = inline_re.match(code)
+                  if m_inline:
+                      items = [item.strip().strip("\"'") for item in m_inline.group(1).split(",")]
+                      if expected in items:
+                          return True
+                      continue
+                  m_key = key_re.match(code)
+                  if m_key:
+                      in_block = True
+                      block_indent = len(m_key.group(1))
+                      continue
+                  if in_block:
+                      indent = len(code) - len(code.lstrip(" "))
+                      if indent <= block_indent and not code.lstrip(" ").startswith("-"):
+                          in_block = False
+                          continue
+                      m_item = re.match(r"^\s*-\s*([^\s]+)\s*$", code)
+                      if m_item and m_item.group(1).strip("\"'") == expected:
+                          return True
+              return False
+
+          if not has_yaml_list_value(compose_lines, "cap_drop", "ALL"):
+              failures.append("docker-compose.yml must configure cap_drop: [ALL]")
+          if not has_yaml_list_value(compose_lines, "security_opt", "no-new-privileges:true"):
+              failures.append("docker-compose.yml must configure security_opt: [no-new-privileges:true]")
+
+          # 3. NET-01: TCP port 990 must not be referenced in container configs
+          port_990_re = re.compile(
+              r"(?i)("
+              r"(?<![0-9.])990(?=\s*[:/])"
+              r"|:\s*990(?![0-9.])"
+              r"|\b(?:expose|listen|port)\b[^#\n]*?(?<![0-9.])990(?![0-9.])"
+              r"|^\s*-\s*[\"']?990[\"']?\s*$"
+              r")"
+          )
+          for cfg in ("Dockerfile", "docker-compose.yml", "nginx.conf", "supervisord.conf", "go2rtc.yaml"):
+              for lineno, raw in enumerate(pathlib.Path(cfg).read_text(encoding="utf-8").splitlines(), start=1):
+                  code = re.sub(r"(^|\s)#.*$", "", raw)
+                  if port_990_re.search(code):
+                      failures.append(f"NET-01: Port 990 referenced in {cfg}:{lineno}")
+
+          # 4. Production WSGI & loopback bind in api/status_api.py
+          status_src = pathlib.Path("api/status_api.py").read_text(encoding="utf-8")
+          tree = ast.parse(status_src, filename="api/status_api.py")
+          constants = {}
+          for node in tree.body:
+              if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                  if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                      constants[node.targets[0].id] = node.value.value
+
+          serve_hosts = []
+          for node in ast.walk(tree):
+              if not isinstance(node, ast.Call):
+                  continue
+              func = node.func
+              if (
+                  isinstance(func, ast.Attribute)
+                  and func.attr == "run"
+                  and isinstance(func.value, ast.Name)
+                  and func.value.id == "app"
+              ):
+                  failures.append(f"api/status_api.py:{node.lineno} must not call Werkzeug app.run()")
+              is_serve = (
+                  (isinstance(func, ast.Name) and func.id == "serve")
+                  or (
+                      isinstance(func, ast.Attribute)
+                      and func.attr == "serve"
+                      and isinstance(func.value, ast.Name)
+                      and func.value.id == "waitress"
+                  )
+              )
+              if is_serve:
+                  host_val = None
+                  for kw in node.keywords:
+                      if kw.arg == "host":
+                          if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                              host_val = kw.value.value
+                          elif isinstance(kw.value, ast.Name):
+                              host_val = constants.get(kw.value.id)
+                  serve_hosts.append(host_val)
+
+          if not serve_hosts:
+              failures.append("api/status_api.py must launch the production WSGI server via waitress.serve()")
+          elif any(host != "127.0.0.1" for host in serve_hosts):
+              failures.append(f"api/status_api.py must bind strictly to 127.0.0.1 (found: {serve_hosts})")
+
+          if failures:
+              for msg in failures:
+                  print(f"FAIL: {msg}", file=sys.stderr)
+              sys.exit(1)
+          print("PASS: Non-root container, gated go2rtc, NET-01 port 990 absence, and WSGI loopback bind verified.")
+          PY
 
   unit-and-integration:
     name: Gate 2 - Unit & Fleet Integration Tests
@@ -107,6 +249,33 @@ jobs:
           done
           if ! curl -sf http://127.0.0.1:8080/api/status/printers >/dev/null; then
             docker compose exec -T clue-print supervisorctl status || true
+            exit 1
+          fi
+
+      - name: Verify non-root container execution (least privilege)
+        run: |
+          uid="$(docker compose exec -T clue-print id -u | tr -d '[:space:]')"
+          echo "Container runtime UID: ${uid}"
+          case "$uid" in
+            ""|*[!0-9]*)
+              echo "FAIL: Could not determine numeric container UID (got: '${uid}')"
+              exit 1
+              ;;
+          esac
+          if [ "$uid" -eq 0 ]; then
+            echo "FAIL: Container must run as a non-root UID (got: 0)"
+            exit 1
+          fi
+
+      - name: Verify go2rtc stays STOPPED on default boot (SEC-04)
+        run: |
+          set +e
+          status="$(docker compose exec -T clue-print supervisorctl -c /etc/supervisor/supervisord.conf status go2rtc 2>&1)"
+          rc=$?
+          set -e
+          echo "go2rtc status (exit ${rc}): ${status}"
+          if ! printf '%s\n' "$status" | grep -qE '^go2rtc[[:space:]]+STOPPED([[:space:]]|$)'; then
+            echo "FAIL (SEC-04): Expected go2rtc to be STOPPED on default boot (got: '${status}')"
             exit 1
           fi
 

@@ -617,3 +617,93 @@
     border-color: var(--cp-offline-line);
     background: var(--cp-offline-bg);
 }
+
+/* On-demand camera UI */
+:root[data-scheme] .camera-open-btn {
+    border-color: var(--cp-line);
+    background: var(--cp-surface);
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .camera-open-btn:hover {
+    border-color: var(--cp-accent);
+    background: var(--cp-hover);
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .camera-service-status {
+    border-color: var(--cp-border);
+    background: var(--cp-raised);
+    color: var(--cp-muted);
+}
+
+:root[data-scheme] .camera-service-status[data-camera-enabled="true"] {
+    border-color: var(--cp-ok);
+    background: var(--cp-ok);
+    color: var(--cp-on-ok);
+}
+
+:root[data-scheme] .camera-dialog {
+    border-color: var(--cp-border);
+    background: var(--cp-surface);
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .camera-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.6);
+}
+
+:root[data-scheme] .camera-dialog-meta,
+:root[data-scheme] .camera-frame-time,
+:root[data-scheme] .camera-dialog-note {
+    color: var(--cp-muted);
+}
+
+:root[data-scheme] .camera-dialog-note {
+    border-top-color: var(--cp-border);
+}
+
+:root[data-scheme] .camera-stage {
+    border-color: var(--cp-border);
+    background: var(--cp-inset);
+}
+
+:root[data-scheme] .camera-dialog-message {
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .camera-feed:not([hidden]) + .camera-dialog-message {
+    border-color: var(--cp-border);
+    background: rgba(0, 0, 0, 0.82);
+    color: #fff;
+}
+
+:root[data-scheme] .camera-controls {
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .camera-dialog-close,
+:root[data-scheme] .camera-control-btn {
+    border-color: var(--cp-line);
+    background: var(--cp-raised);
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .camera-dialog-close:hover,
+:root[data-scheme] .camera-control-btn:not(:disabled):hover {
+    background: var(--cp-hover);
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .camera-control-btn[aria-pressed="true"] {
+    border-color: var(--cp-ok);
+    background: var(--cp-ok);
+    color: var(--cp-on-ok);
+}
+
+:root[data-scheme] .camera-control-btn[aria-pressed="true"]:not(:disabled):hover {
+    border-color: var(--cp-ok);
+    background: var(--cp-ok);
+    color: var(--cp-on-ok);
+    filter: brightness(1.06);
+}

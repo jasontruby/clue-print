@@ -1,8 +1,15 @@
 import csv
 import io
 import json
+import logging
+import socket
+import threading
+import urllib.error
 from unittest.mock import MagicMock
 
+from waitress.adjustments import Adjustments
+
+from app import camera_control
 from app.history_store import HistoryStore
 from api import status_api
 
@@ -364,6 +371,7 @@ def test_partial_mqtt_reports_keep_fields_they_do_not_carry(monkeypatch):
 
 def test_main_starts_status_server_without_waiting_for_mqtt_connections(monkeypatch):
     events = []
+    serve_calls = []
 
     class BackgroundThread:
         def __init__(self, target, name, daemon):
@@ -372,6 +380,13 @@ def test_main_starts_status_server_without_waiting_for_mqtt_connections(monkeypa
         def start(self):
             events.append("mqtt-thread-started")
 
+    def fake_serve(wsgi_app, **kwargs):
+        events.append("api-started")
+        serve_calls.append((wsgi_app, kwargs))
+
+    def forbid_dev_server(**kwargs):
+        raise AssertionError("Werkzeug development server app.run must not be used")
+
     monkeypatch.setattr(status_api, "load_config", lambda: [])
     monkeypatch.setattr(
         status_api, "install_log_redaction", lambda printers: events.append("redacted")
@@ -379,11 +394,237 @@ def test_main_starts_status_server_without_waiting_for_mqtt_connections(monkeypa
     fake_history = MagicMock()
     fake_history.start.return_value = True
     monkeypatch.setattr(status_api, "HistoryStore", lambda **kwargs: fake_history)
+    monkeypatch.setattr(status_api, "reconcile_camera_service", lambda printers: None)
     monkeypatch.setattr(status_api, "Thread", BackgroundThread)
-    monkeypatch.setattr(status_api.app, "run", lambda **kwargs: events.append("api-started"))
+    monkeypatch.setattr(status_api, "serve", fake_serve)
+    monkeypatch.setattr(status_api.app, "run", forbid_dev_server)
 
     status_api.main()
 
     assert events[0] == "redacted"
-    assert events[1][0] == "thread-created"
+    assert events[1] == (
+        "thread-created",
+        status_api.connect_configured_printers,
+        "mqtt-connect",
+        True,
+    )
     assert events[2:] == ["mqtt-thread-started", "api-started"]
+    assert len(serve_calls) == 1
+    wsgi_app, serve_kwargs = serve_calls[0]
+    assert wsgi_app is status_api.app
+    assert serve_kwargs["host"] == "127.0.0.1"
+    assert serve_kwargs["port"] == 5001
+    assert serve_kwargs["threads"] == status_api.SERVER_THREADS
+    assert serve_kwargs["threads"] >= 2
+    assert serve_kwargs["expose_tracebacks"] is False
+    assert serve_kwargs["ident"] is None
+
+    adj = Adjustments(**serve_kwargs)
+    assert len(adj.listen) == 1
+    family, socktype, _, sockaddr = adj.listen[0]
+    assert family == socket.AF_INET
+    assert socktype == socket.SOCK_STREAM
+    assert sockaddr == ("127.0.0.1", 5001)
+
+
+def test_initialize_redacts_waitress_loggers(monkeypatch):
+    waitress_logger = logging.getLogger("waitress")
+    queue_logger = logging.getLogger("waitress.queue")
+    monkeypatch.setattr(waitress_logger, "filters", list(waitress_logger.filters))
+    monkeypatch.setattr(queue_logger, "filters", list(queue_logger.filters))
+    monkeypatch.setattr(status_api, "printer_configs", list(status_api.printer_configs))
+    monkeypatch.setattr(status_api, "history_store", status_api.history_store)
+    monkeypatch.setattr(status_api, "install_log_redaction", lambda printers: None)
+    monkeypatch.setattr(
+        status_api,
+        "load_config",
+        lambda: [{
+            "id": 1,
+            "name": "Canary",
+            "model": "P1S",
+            "ip": "192.168.1.10",
+            "access_code": "WAITRESS_SECRET_CODE",
+            "serial": "WAITRESS_SECRET_SERIAL",
+        }],
+    )
+    fake_history = MagicMock()
+    fake_history.start.return_value = True
+    monkeypatch.setattr(status_api, "HistoryStore", lambda **kwargs: fake_history)
+    monkeypatch.setattr(status_api, "reconcile_camera_service", lambda printers: None)
+
+    status_api.initialize_status_api()
+
+    for target_logger in (waitress_logger, queue_logger):
+        record = logging.LogRecord(
+            name=target_logger.name,
+            level=logging.ERROR,
+            pathname=__file__,
+            lineno=1,
+            msg=(
+                "Error for WAITRESS_SECRET_CODE on "
+                "device/WAITRESS_SECRET_SERIAL/report "
+                "rtspx://bblp:WAITRESS_SECRET_CODE@192.168.1.10:322/live"
+            ),
+            args=(),
+            exc_info=None,
+        )
+        assert target_logger.filter(record)
+        assert "WAITRESS_SECRET_CODE" not in record.msg
+        assert "WAITRESS_SECRET_SERIAL" not in record.msg
+        assert "rtspx://" not in record.msg
+        assert "[REDACTED]" in record.msg
+        assert "[REDACTED_STREAM]" in record.msg
+
+
+def test_camera_state_and_printer_flags_track_persisted_state(monkeypatch, tmp_path):
+    state_file = tmp_path / "camera_state.json"
+    monkeypatch.setenv("CAMERA_STATE_PATH", str(state_file))
+    monkeypatch.setattr(
+        status_api,
+        "printer_configs",
+        [
+            {"id": 1, "name": "Bedslam", "model": "P1S", "access_code": "A1", "serial": "S1"},
+            {"id": 11, "name": "MachoMesh", "model": "X1E", "access_code": "A11", "serial": "S11"},
+        ],
+    )
+    monkeypatch.setattr(status_api, "printer_status", {})
+    client = status_api.app.test_client()
+
+    # Default OFF
+    state_resp = client.get("/api/status/camera/state")
+    assert state_resp.status_code == 200
+    assert state_resp.get_json() == {
+        "enabled": False,
+        "updated_at": None,
+        "supported_count": 1,
+        "unsupported_models": ["P1S"],
+    }
+    assert client.post("/api/status/camera/state").status_code == 405
+
+    printers = client.get("/api/status/printers").get_json()
+    assert printers[0]["camera_supported"] is False
+    assert printers[0]["camera_enabled"] is False
+    assert printers[1]["camera_supported"] is True
+    assert printers[1]["camera_enabled"] is False
+
+    # Enable via host CLI helper -> reflected immediately without restart
+    camera_control.set_cameras_enabled(True, reason="Approved", state_path=state_file)
+    state_on = client.get("/api/status/camera/state").get_json()
+    assert state_on["enabled"] is True
+    assert state_on["updated_at"] is not None
+
+    printers_on = client.get("/api/status/printers").get_json()
+    assert printers_on[0]["camera_supported"] is False
+    assert printers_on[0]["camera_enabled"] is False
+    assert printers_on[1]["camera_supported"] is True
+    assert printers_on[1]["camera_enabled"] is True
+
+
+def test_camera_snapshot_enforces_disabled_unsupported_proxy_and_concurrency(
+    monkeypatch, tmp_path
+):
+    state_file = tmp_path / "camera_state.json"
+    monkeypatch.setenv("CAMERA_STATE_PATH", str(state_file))
+    monkeypatch.setattr(
+        status_api,
+        "printer_configs",
+        [
+            {"id": 1, "name": "Bedslam", "model": "P1S", "access_code": "A1", "serial": "S1"},
+            {"id": 11, "name": "MachoMesh", "model": "X1E", "access_code": "A11", "serial": "S11"},
+        ],
+    )
+    client = status_api.app.test_client()
+
+    # Disabled -> 403 without touching upstream go2rtc
+    def forbid_fetch(_printer_id):
+        raise AssertionError("go2rtc must not be called when cameras are disabled")
+
+    monkeypatch.setattr(status_api, "_fetch_camera_snapshot", forbid_fetch)
+    disabled_resp = client.get("/api/status/printers/11/camera/snapshot")
+    assert disabled_resp.status_code == 403
+
+    # Enable cameras
+    camera_control.set_cameras_enabled(True, state_path=state_file)
+
+    # Unsupported P1S and unknown printer -> 404 without touching upstream
+    assert client.get("/api/status/printers/1/camera/snapshot").status_code == 404
+    assert client.get("/api/status/printers/999/camera/snapshot").status_code == 404
+
+    # Valid JPEG response
+    monkeypatch.setattr(status_api, "_fetch_camera_snapshot", lambda pid: b"\xff\xd8\xff\xd9")
+    ok_resp = client.get("/api/status/printers/11/camera/snapshot")
+    assert ok_resp.status_code == 200
+    assert ok_resp.mimetype == "image/jpeg"
+    assert ok_resp.data == b"\xff\xd8\xff\xd9"
+    assert ok_resp.headers["Cache-Control"] == "no-store"
+    assert ok_resp.headers["X-Content-Type-Options"] == "nosniff"
+
+    # Upstream failure -> sanitized 503 with zero secret/URL leakage
+    def failing_fetch(_pid):
+        raise urllib.error.URLError("http://127.0.0.1:1984 A11 rtspx://secret")
+
+    monkeypatch.setattr(status_api, "_fetch_camera_snapshot", failing_fetch)
+    err_resp = client.get("/api/status/printers/11/camera/snapshot")
+    assert err_resp.status_code == 503
+    err_body = err_resp.get_json()
+    assert err_body == {"error": "Camera feed is currently unavailable"}
+    assert "A11" not in json.dumps(err_body)
+    assert "1984" not in json.dumps(err_body)
+
+    # Semaphore saturation -> fast 503 without starving Waitress threads
+    busy_sem = threading.BoundedSemaphore(1)
+    busy_sem.acquire()
+    monkeypatch.setattr(status_api, "CAMERA_SNAPSHOT_SEMAPHORE", busy_sem)
+    monkeypatch.setattr(status_api, "CAMERA_SNAPSHOT_ACQUIRE_TIMEOUT", 0.01)
+    busy_resp = client.get("/api/status/printers/11/camera/snapshot")
+    assert busy_resp.status_code == 503
+    busy_sem.release()
+
+
+def test_fetch_camera_snapshot_validates_content_type_and_size(monkeypatch):
+    class FakeResponse:
+        def __init__(self, payload, content_type="image/jpeg", status=200):
+            self._payload = payload
+            self.headers = {"Content-Type": content_type}
+            self.status = status
+
+        def read(self, size=-1):
+            return self._payload[:size] if size >= 0 else self._payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(
+        status_api.urllib.request,
+        "urlopen",
+        lambda url, timeout: FakeResponse(b"\xff\xd8jpeg", "image/jpeg; charset=binary"),
+    )
+    assert status_api._fetch_camera_snapshot(11) == b"\xff\xd8jpeg"
+
+    monkeypatch.setattr(
+        status_api.urllib.request,
+        "urlopen",
+        lambda url, timeout: FakeResponse(b"<html>bad</html>", "text/html"),
+    )
+    try:
+        status_api._fetch_camera_snapshot(11)
+    except ValueError as err:
+        assert "content type" in str(err)
+    else:
+        raise AssertionError("Expected ValueError for non-JPEG content type")
+
+    monkeypatch.setattr(status_api, "CAMERA_SNAPSHOT_MAX_BYTES", 8)
+    monkeypatch.setattr(
+        status_api.urllib.request,
+        "urlopen",
+        lambda url, timeout: FakeResponse(b"0123456789", "image/jpeg"),
+    )
+    try:
+        status_api._fetch_camera_snapshot(11)
+    except ValueError as err:
+        assert "size" in str(err)
+    else:
+        raise AssertionError("Expected ValueError for oversized payload")

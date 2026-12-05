@@ -8,14 +8,25 @@ import logging
 import os
 import ssl
 import sqlite3
-from threading import RLock, Thread
+import urllib.error
+import urllib.request
+from threading import BoundedSemaphore, RLock, Thread
 from datetime import datetime, timedelta, timezone
 
 import paho.mqtt.client as mqtt
 from flask import Flask, Response, jsonify, request
+from waitress import serve
 
+from app.camera_control import (
+    get_camera_state_path,
+    get_go2rtc_api_base,
+    is_camera_supported,
+    load_camera_state,
+    reconcile_camera_service,
+    stream_name_for_printer,
+)
 from app.history_store import HistoryStore
-from app.log_sanitizer import install_log_redaction
+from app.log_sanitizer import SecretRedactingFilter, install_log_redaction
 from app.mqtt_pushall import request_p1s_full_status
 from app.status_serializer import sanitize_printer_status
 
@@ -23,12 +34,21 @@ app = Flask(__name__)
 logger = logging.getLogger("flask.app")
 
 CONFIG_FILE = "/app/config/printers.json"
+SERVER_HOST = "127.0.0.1"
+SERVER_PORT = 5001
+SERVER_THREADS = 8
 printer_configs = []
 printer_status = {}
 mqtt_clients = {}
 status_lock = RLock()
 history_store = None
 MAX_HISTORY_EXPORT_ROWS = 10000
+CAMERA_SNAPSHOT_SEMAPHORE = BoundedSemaphore(4)
+CAMERA_SNAPSHOT_ACQUIRE_TIMEOUT = 1.5
+CAMERA_SNAPSHOT_UPSTREAM_TIMEOUT = 4.0
+CAMERA_SNAPSHOT_MAX_BYTES = 5 * 1024 * 1024
+_camera_state_cache = {"key": None, "state": None}
+_camera_state_lock = RLock()
 
 RUN_EXPORT_COLUMNS = (
     ("Started (UTC)", "started_at", "text"),
@@ -270,10 +290,38 @@ def connect_printer_mqtt(printer):
         )
 
 
+def _install_waitress_log_redaction(printers):
+    """Ensure Waitress server loggers also enforce SEC-02 secret redaction."""
+    secrets = []
+    for printer in printers:
+        secrets.extend([printer.get("access_code", ""), printer.get("serial", "")])
+    redactor = SecretRedactingFilter(secrets)
+    for logger_name in ("waitress", "waitress.queue"):
+        target_logger = logging.getLogger(logger_name)
+        target_logger.filters = [
+            existing
+            for existing in target_logger.filters
+            if not isinstance(existing, SecretRedactingFilter)
+        ]
+        target_logger.addFilter(redactor)
+        for handler in target_logger.handlers:
+            handler.filters = [
+                existing
+                for existing in handler.filters
+                if not isinstance(existing, SecretRedactingFilter)
+            ]
+            handler.addFilter(redactor)
+
+
 def initialize_status_api():
     global history_store, printer_configs
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     printer_configs = load_config()
     install_log_redaction(printer_configs)
+    _install_waitress_log_redaction(printer_configs)
     history_store = HistoryStore(
         db_path=os.environ.get("HISTORY_DB_PATH", "/app/data/history.sqlite3"),
         active_sample_seconds=os.environ.get("HISTORY_ACTIVE_SAMPLE_SECONDS", "60"),
@@ -283,6 +331,52 @@ def initialize_status_api():
     )
     if not history_store.start():
         logger.error("Historical storage is unavailable; live status will continue")
+    try:
+        reconcile_camera_service(printer_configs)
+    except Exception as error:
+        logger.warning(
+            "Camera service reconciliation skipped (%s)",
+            type(error).__name__,
+        )
+
+
+def _current_camera_state():
+    """Read persisted camera state with stat-keyed caching for instant CLI updates."""
+    path = get_camera_state_path()
+    try:
+        stat_result = path.stat()
+    except OSError:
+        with _camera_state_lock:
+            _camera_state_cache["key"] = None
+            _camera_state_cache["state"] = None
+        return {"enabled": False, "updated_at": None, "updated_by": None, "reason": ""}
+
+    cache_key = (str(path), stat_result.st_ino, stat_result.st_mtime_ns, stat_result.st_size)
+    with _camera_state_lock:
+        if _camera_state_cache["key"] == cache_key and _camera_state_cache["state"] is not None:
+            return dict(_camera_state_cache["state"])
+
+    state = load_camera_state(state_path=path)
+    with _camera_state_lock:
+        _camera_state_cache["key"] = cache_key
+        _camera_state_cache["state"] = dict(state)
+    return state
+
+
+def _fetch_camera_snapshot(printer_id):
+    """Fetch a single JPEG frame from loopback go2rtc with strict size/type guards."""
+    stream_name = stream_name_for_printer(printer_id)
+    url = f"{get_go2rtc_api_base()}/api/frame.jpeg?src={stream_name}"
+    with urllib.request.urlopen(url, timeout=CAMERA_SNAPSHOT_UPSTREAM_TIMEOUT) as response:
+        if getattr(response, "status", 200) != 200:
+            raise ValueError("unexpected upstream status")
+        content_type = (response.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type != "image/jpeg":
+            raise ValueError("unexpected upstream content type")
+        data = response.read(CAMERA_SNAPSHOT_MAX_BYTES + 1)
+    if not data or len(data) > CAMERA_SNAPSHOT_MAX_BYTES:
+        raise ValueError("invalid snapshot payload size")
+    return data
 
 
 def connect_configured_printers():
@@ -290,7 +384,7 @@ def connect_configured_printers():
         connect_printer_mqtt(printer)
 
 
-def _dashboard_status(printer):
+def _dashboard_status(printer, cameras_enabled=None):
     printer_id = printer["id"]
     with status_lock:
         telemetry = dict(printer_status.get(printer_id, {}))
@@ -315,6 +409,11 @@ def _dashboard_status(printer):
     if last_updated and remaining:
         eta = (last_updated + timedelta(minutes=remaining)).isoformat()
 
+    if cameras_enabled is None:
+        cameras_enabled = bool(_current_camera_state()["enabled"])
+    camera_supported = is_camera_supported(printer.get("model"))
+    camera_enabled = bool(camera_supported and cameras_enabled)
+
     raw = {
         "id": printer_id,
         "name": printer["name"],
@@ -332,6 +431,8 @@ def _dashboard_status(printer):
         "ams_slots": telemetry.get("ams", []),
         "alerts": [],
         "last_updated": last_updated.isoformat() if last_updated else None,
+        "camera_supported": camera_supported,
+        "camera_enabled": camera_enabled,
     }
     return sanitize_printer_status(
         raw, secrets=(printer.get("access_code", ""), printer.get("serial", ""))
@@ -423,7 +524,11 @@ def _history_csv_response(kind, rows, columns):
 
 @app.get("/api/status/printers")
 def get_all_status():
-    return jsonify([_dashboard_status(printer) for printer in printer_configs])
+    cameras_enabled = bool(_current_camera_state()["enabled"])
+    return jsonify([
+        _dashboard_status(printer, cameras_enabled=cameras_enabled)
+        for printer in printer_configs
+    ])
 
 
 @app.get("/api/status/printers/<int:printer_id>")
@@ -432,6 +537,66 @@ def get_printer_status(printer_id):
         if printer["id"] == printer_id:
             return jsonify(_dashboard_status(printer))
     return jsonify({"error": "Printer not found"}), 404
+
+
+@app.get("/api/status/camera/state")
+def get_camera_state():
+    state = _current_camera_state()
+    supported_count = sum(
+        1 for printer in printer_configs if is_camera_supported(printer.get("model"))
+    )
+    unsupported_models = sorted({
+        str(printer.get("model")).strip()
+        for printer in printer_configs
+        if printer.get("model") and not is_camera_supported(printer.get("model"))
+    })
+    return jsonify({
+        "enabled": bool(state["enabled"]),
+        "updated_at": state.get("updated_at"),
+        "supported_count": supported_count,
+        "unsupported_models": unsupported_models,
+    })
+
+
+@app.get("/api/status/printers/<int:printer_id>/camera/snapshot")
+def get_printer_camera_snapshot(printer_id):
+    if not _current_camera_state()["enabled"]:
+        return jsonify({"error": "Cameras are disabled by administrator"}), 403
+
+    printer = next(
+        (configured for configured in printer_configs if configured["id"] == printer_id),
+        None,
+    )
+    if printer is None:
+        return jsonify({"error": "Printer not found"}), 404
+    if not is_camera_supported(printer.get("model")):
+        return jsonify({"error": "Camera not supported for this printer model"}), 404
+
+    acquired = CAMERA_SNAPSHOT_SEMAPHORE.acquire(timeout=CAMERA_SNAPSHOT_ACQUIRE_TIMEOUT)
+    if not acquired:
+        return jsonify({"error": "Camera feed is currently unavailable"}), 503
+
+    try:
+        frame = _fetch_camera_snapshot(printer_id)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
+        logger.warning(
+            "Camera snapshot unavailable for printer %s (%s)",
+            printer_id,
+            type(error).__name__,
+        )
+        return jsonify({"error": "Camera feed is currently unavailable"}), 503
+    finally:
+        CAMERA_SNAPSHOT_SEMAPHORE.release()
+
+    return Response(
+        frame,
+        status=200,
+        mimetype="image/jpeg",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @app.get("/api/status/history/health")
@@ -634,7 +799,14 @@ def main():
         name="mqtt-connect",
         daemon=True,
     ).start()
-    app.run(host="0.0.0.0", port=5001, debug=False, threaded=True)
+    serve(
+        app,
+        host=SERVER_HOST,
+        port=SERVER_PORT,
+        threads=SERVER_THREADS,
+        ident=None,
+        expose_tracebacks=False,
+    )
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ def test_shop_tv_1080p_renders_every_configured_printer_without_errors():
     assert expected_tiles > 0
 
     console_errors = []
+    snapshot_requests = []
 
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -28,12 +29,36 @@ def test_shop_tv_1080p_renders_every_configured_printer_without_errors():
             if msg.type == "error"
             else None,
         )
+        page.on(
+            "request",
+            lambda req: snapshot_requests.append(req.url)
+            if "/camera/snapshot" in req.url
+            else None,
+        )
 
         response = page.goto(BASE_URL, wait_until="networkidle")
         assert response.status == 200
 
         tiles = page.locator("[data-printer-card], .printer-card")
         assert tiles.count() == expected_tiles
+        assert page.locator(".camera-open-btn").count() == 0
+        assert (
+            page.locator("#camera-service-status").inner_text().strip()
+            == "Cameras: Off"
+        )
+        assert snapshot_requests == []
+
+        camera_state_response = page.request.get(
+            f"{BASE_URL}/api/status/camera/state"
+        )
+        assert camera_state_response.status == 200
+        assert camera_state_response.json()["enabled"] is False
+        assert (
+            page.request.get(
+                f"{BASE_URL}/api/status/printers/11/camera/snapshot"
+            ).status
+            == 403
+        )
 
         has_overflow = page.evaluate(
             "document.documentElement.scrollWidth > window.innerWidth"

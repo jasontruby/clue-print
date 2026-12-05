@@ -11,7 +11,7 @@
 - **T1.3:** Verify `Test-NetConnection <IP> -Port 8883` succeeds on `1.x`, `2.x`, and `6.x`. Stop before software install.
 
 ## Phase 2: Private Fork & Security Hardening (Dev)
-- **T2.1:** Initialize private fork at commit `255880c`, set `MAX_PRINTERS=32`, remove `scripts/install-windows.ps1`.
+- **T2.1:** Initialize private fork at commit `255880c`, set `MAX_PRINTERS=unlimited` (per `CONSTRAINTS.md` OPS-01), remove `scripts/install-windows.ps1`.
 - **T2.2:** Strip `/api/config/*`, `settings.html`, `setup.html`, and status mutation routes.
 - **T2.3:** Isolate `go2rtc` (drop host port `1984`, block `/api/` in `nginx`, or disable in `supervisord.conf`).
 - **T2.4:** Wire `app/log_sanitizer.py`, `app/status_serializer.py`, and read-only `config/printers.json` mount.
@@ -23,7 +23,7 @@
 - **T3.3 (Anthony + Cait):** Decide post-migration Drive sheet code cleanup/rotation; launch shop TV kiosk.
 
 ## Phase 4: Persistent Printer History
-- **T4.1:** Add a versioned SQLite schema for print runs, state events, and sanitized telemetry samples; persist it in a host-mounted `data/` directory.
+- **T4.1:** Add a versioned SQLite schema for print runs, state events, and sanitized telemetry samples; persist it in a persistent Docker-managed volume (`history-data` mounted at `/app/data`).
 - **T4.2:** Record lifecycle changes immediately and apply bounded sampling intervals; preserve active print runs across service restarts and enforce documented retention.
 - **T4.3:** Add GET-only, parameterized, paginated history APIs and the dashboard History view without adding MQTT publish operations.
 - **T4.4:** Add consistent backup/restore commands and granular Windows/Pi operator instructions; keep Google Workspace optional and outside the live write path.

@@ -18,15 +18,19 @@ services:
       - PYTHONDONTWRITEBYTECODE=1
       - TZ=America/New_York
       - HISTORY_DB_PATH=/app/data/history.sqlite3
+      - CAMERA_STATE_PATH=/app/data/camera_state.json
       - HISTORY_ACTIVE_SAMPLE_SECONDS=60
       - HISTORY_IDLE_SAMPLE_SECONDS=300
       - HISTORY_SAMPLE_RETENTION_DAYS=90
       - HISTORY_EVENT_RETENTION_DAYS=365
     volumes:
-      # Windows: lock NTFS permissions with the script. Linux: chmod 600 the host file.
+      # Windows: lock NTFS permissions with the script.
+      # Linux: chmod 600 the host file (owned by UID 1000 to match container user clueprint).
       - ./config/printers.json:/app/config/printers.json:ro
       # Use Docker-managed Linux storage so SQLite does not depend on Windows bind-mount locking.
       - history-data:/app/data
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
 
