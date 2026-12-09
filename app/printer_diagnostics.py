@@ -11,17 +11,18 @@ from app.printer_config import model_profile, read_printer_config, valid_serial
 
 
 MQTT_PORT = 8883
-PRINTER_NETWORKS = (
-    ipaddress.IPv4Network("192.168.1.0/24"),
-    ipaddress.IPv4Network("192.168.6.0/24"),
+PRIVATE_LAN_NETWORKS = (
+    ipaddress.IPv4Network("10.0.0.0/8"),
+    ipaddress.IPv4Network("172.16.0.0/12"),
+    ipaddress.IPv4Network("192.168.0.0/16"),
 )
-SOURCE_NETWORK = ipaddress.IPv4Network("192.168.2.0/24")
 MAX_WORKERS = 8
 
 
-def _host_in(address, network):
-    return address in network and address not in (
-        network.network_address, network.broadcast_address,
+def _is_private_lan_host(address):
+    return (
+        any(address in network for network in PRIVATE_LAN_NETWORKS)
+        and address.packed[-1] not in (0, 255)
     )
 
 
@@ -29,9 +30,9 @@ def approved_target(value):
     try:
         address = ipaddress.IPv4Address(value)
     except ipaddress.AddressValueError:
-        raise ValueError("Target must be a literal approved printer IPv4 address") from None
-    if not any(_host_in(address, network) for network in PRINTER_NETWORKS):
-        raise ValueError("Target is outside the approved printer networks")
+        raise ValueError("Target must be a literal private LAN IPv4 address") from None
+    if not _is_private_lan_host(address):
+        raise ValueError("Target must be a host address in a private RFC1918 LAN subnet")
     return str(address)
 
 
@@ -39,10 +40,22 @@ def approved_source(value):
     try:
         address = ipaddress.IPv4Address(value)
     except ipaddress.AddressValueError:
-        raise ValueError("Source must be the approved host's Main-network IPv4 address") from None
-    if not _host_in(address, SOURCE_NETWORK):
-        raise ValueError("Source must be the approved host's Main-network IPv4 address")
+        raise ValueError("Source must be a literal private LAN IPv4 address on this host") from None
+    if not _is_private_lan_host(address):
+        raise ValueError("Source must be a host address in a private RFC1918 LAN subnet")
     return str(address)
+
+
+def approved_subnet(value):
+    try:
+        network = ipaddress.IPv4Network(value, strict=True)
+    except ValueError:
+        raise ValueError("Discovery requires one exact private /24 subnet (for example 192.168.6.0/24 or 10.42.0.0/24)") from None
+    if network.prefixlen != 24 or not any(
+        network.subnet_of(private_net) for private_net in PRIVATE_LAN_NETWORKS
+    ):
+        raise ValueError("Discovery requires one exact private /24 subnet (for example 192.168.6.0/24 or 10.42.0.0/24)")
+    return network
 
 
 def bounded_timeout(value):
@@ -62,7 +75,7 @@ def inspect_printers(printers):
         try:
             ip = approved_target(printer["ip"])
         except ValueError:
-            issues.append((index, "error", "IP must be a host in 192.168.1.0/24 or 192.168.6.0/24."))
+            issues.append((index, "error", "IP must be a private RFC1918 LAN IPv4 host address (10.x, 172.16-31.x, or 192.168.x)."))
         else:
             if ip in seen_ips:
                 issues.append((index, "error", f"IP duplicates record {seen_ips[ip]}."))
@@ -86,16 +99,17 @@ def inspect_printers(printers):
     return issues
 
 
-def probe(ip, source_ip, timeout=2, *, tls=False):
-    """Probe one approved address, with a fixed port and explicitly bound source."""
+def probe(ip, source_ip=None, timeout=2, *, tls=False):
+    """Probe one private LAN address on TCP 8883, optionally binding to a local source IP."""
     ip = approved_target(ip)
-    source_ip = approved_source(source_ip)
+    bound_source = approved_source(source_ip) if source_ip else None
     timeout = bounded_timeout(timeout)
     stage = "TCP"
+    connect_kwargs = {"timeout": timeout}
+    if bound_source:
+        connect_kwargs["source_address"] = (bound_source, 0)
     try:
-        with socket.create_connection(
-            (ip, MQTT_PORT), timeout=timeout, source_address=(source_ip, 0)
-        ) as connection:
+        with socket.create_connection((ip, MQTT_PORT), **connect_kwargs) as connection:
             if not tls:
                 return "tcp_open", "TCP 8883 is open; this is not proof of a printer."
             stage = "TLS"
@@ -117,15 +131,14 @@ def probe(ip, source_ip, timeout=2, *, tls=False):
         )
 
 
-def discover(subnet, source_ip, timeout=2):
-    """Scan exactly one approved /24, only on operator invocation."""
-    if subnet not in {str(network) for network in PRINTER_NETWORKS}:
-        raise ValueError("Discovery requires one exact approved /24 subnet")
-    source_ip = approved_source(source_ip)
+def discover(subnet, source_ip=None, timeout=2):
+    """Scan exactly one private /24 subnet, only on operator invocation."""
+    network = approved_subnet(subnet)
+    bound_source = approved_source(source_ip) if source_ip else None
     timeout = bounded_timeout(timeout)
-    hosts = [str(ip) for ip in ipaddress.IPv4Network(subnet).hosts()]
+    hosts = [str(ip) for ip in network.hosts()]
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as workers:
-        results = workers.map(lambda ip: probe(ip, source_ip, timeout), hosts)
+        results = workers.map(lambda ip: probe(ip, bound_source, timeout), hosts)
         return list(zip(hosts, results))
 
 
@@ -137,18 +150,16 @@ def main(argv=None):
     check.add_argument("--probe", action="store_true", help="Also test TCP/TLS, never MQTT login")
     check.add_argument("--printer-id", type=int, help="Probe only this configured printer")
     scan = commands.add_parser("discover", help="Find TCP 8883 candidates, not printer identities")
-    scan.add_argument("--subnet", choices=[str(network) for network in PRINTER_NETWORKS], required=True)
+    scan.add_argument("--subnet", required=True, help="Exact private /24 subnet (e.g. 192.168.6.0/24 or 10.42.0.0/24)")
     for command in (check, scan):
-        command.add_argument("--source-ip", help="Approved dashboard host's reserved Main-network IP")
+        command.add_argument("--source-ip", help="Optional local private LAN IP to bind outbound probes")
         command.add_argument("--timeout", type=float, default=2, help="Per-stage timeout, 0.2-5 seconds")
     args = parser.parse_args(argv)
     try:
         timeout = bounded_timeout(args.timeout)
-        if args.command == "discover" or args.probe:
-            if not args.source_ip:
-                raise ValueError("Network checks require --source-ip on the approved dashboard host")
-            source_ip = approved_source(args.source_ip)
+        source_ip = approved_source(args.source_ip) if args.source_ip else None
         if args.command == "discover":
+            approved_subnet(args.subnet)
             print("Explicit TCP-only discovery; no credentials, TLS, MQTT or configuration changes.")
             results = discover(args.subnet, source_ip, timeout)
             candidates = [ip for ip, (code, _) in results if code == "tcp_open"]

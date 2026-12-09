@@ -518,16 +518,13 @@ def _dashboard_status(printer, include_snapshot=True, maint_snapshot=None):
     down_reason = maint.get("reason", "") if is_down else ""
     down_since = maint.get("updated_at") if is_down else None
 
-    ip = str(printer.get("ip", ""))
-    octets = ip.split(".")
-    location = "Unknown"
-    if len(octets) == 4:
-        subnet = octets[2] if octets[:2] == ["192", "168"] else octets[0]
-        location = {
-            "1": "Default",
-            "2": "Main",
-            "6": "Print Farm",
-        }.get(subnet, "Other")
+    explicit_location = str(printer.get("location") or "").strip()
+    if explicit_location:
+        location = explicit_location
+    else:
+        ip = str(printer.get("ip", ""))
+        octets = ip.split(".")
+        location = f"Subnet {octets[0]}.{octets[1]}.{octets[2]}.x" if len(octets) == 4 else "LAN"
 
     raw = {
         "id": printer_id,

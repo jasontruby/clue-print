@@ -41,8 +41,8 @@ def test_unknown_models_are_not_case_transformed_before_secret_redaction(tmp_pat
 
 
 @pytest.mark.parametrize("ip", [
-    "192.168.2.10", "192.168.1.0", "192.168.6.255", "192.0.2.1",
-    "127.0.0.1", "8.8.8.8", "printer.local", "::1", "192.168.6.10:8883",
+    "192.168.1.0", "192.168.6.255", "10.0.0.0", "10.42.0.255", "192.0.2.1",
+    "127.0.0.1", "8.8.8.8", "169.254.1.10", "printer.local", "::1", "192.168.6.10:8883",
 ])
 def test_probe_rejects_nonapproved_targets_before_network_io(ip, monkeypatch):
     connect = MagicMock()
@@ -52,7 +52,12 @@ def test_probe_rejects_nonapproved_targets_before_network_io(ip, monkeypatch):
     connect.assert_not_called()
 
 
-@pytest.mark.parametrize("source", ["192.168.6.2", "192.168.2.0", "192.168.2.255", "host.local"])
+@pytest.mark.parametrize("ip", ["10.42.0.101", "172.16.5.20", "192.168.50.15", "192.168.6.10"])
+def test_probe_accepts_any_private_rfc1918_lan_host(ip):
+    assert diagnostics.approved_target(ip) == ip
+
+
+@pytest.mark.parametrize("source", ["192.168.2.0", "192.168.2.255", "192.0.2.10", "8.8.8.8", "host.local"])
 def test_probe_rejects_nonapproved_source_before_network_io(source, monkeypatch):
     connect = MagicMock()
     monkeypatch.setattr(diagnostics.socket, "create_connection", connect)
@@ -104,19 +109,19 @@ def test_tls_probe_is_separate_from_tcp_discovery_and_never_sends_credentials(mo
     assert "CANARY" not in message
 
 
-def test_discovery_is_explicit_and_limited_to_one_approved_subnet(monkeypatch):
+def test_discovery_is_explicit_and_limited_to_one_private_slash24_subnet(monkeypatch):
     probe = MagicMock(return_value=("refused", "Closed"))
     monkeypatch.setattr(diagnostics, "probe", probe)
-    for subnet in ("192.168.0.0/16", "192.168.2.0/24", "192.168.6.0/23", "192.168.6.10/32"):
+    for subnet in ("192.168.0.0/16", "192.0.2.0/24", "8.8.8.0/24", "192.168.6.0/23", "192.168.6.10/32"):
         with pytest.raises(ValueError):
             diagnostics.discover(subnet, "192.168.2.10")
     probe.assert_not_called()
-    results = diagnostics.discover("192.168.6.0/24", "192.168.2.10")
+    results = diagnostics.discover("10.42.0.0/24", "10.42.0.1")
     assert len(results) == 254
     assert {call.args[0] for call in probe.call_args_list} == {
-        f"192.168.6.{index}" for index in range(1, 255)
+        f"10.42.0.{index}" for index in range(1, 255)
     }
-    assert all(call.args[1] == "192.168.2.10" and not call.kwargs for call in probe.call_args_list)
+    assert all(call.args[1] == "10.42.0.1" and not call.kwargs for call in probe.call_args_list)
 
 
 def test_invalid_config_blocks_all_probes_and_reports_record_positions(tmp_path, monkeypatch, capsys):
@@ -166,13 +171,13 @@ def test_probe_selection_continues_after_an_offline_printer(tmp_path, monkeypatc
     assert diagnostics.main(args + ["--printer-id", "99"]) == 2
 
 
-def test_missing_source_and_malformed_json_fail_safely(tmp_path, capsys):
+def test_invalid_subnet_and_malformed_json_fail_safely(tmp_path, capsys):
     path = tmp_path / "private.json"
     path.write_text('["CANARY_SECRET"', encoding="utf-8")
     assert diagnostics.main(["check", "--config", str(path)]) == 2
     assert "CANARY_SECRET" not in capsys.readouterr().out
-    assert diagnostics.main(["discover", "--subnet", "192.168.1.0/24"]) == 2
-    assert "--source-ip" in capsys.readouterr().out
+    assert diagnostics.main(["discover", "--subnet", "192.0.2.0/24"]) == 2
+    assert "private /24" in capsys.readouterr().out
 
 
 def test_discovery_distinguishes_candidates_from_errors(monkeypatch, capsys):
