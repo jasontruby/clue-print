@@ -188,7 +188,7 @@ function displayState(printer) {
         : "idle";
 }
 
-function makeStateBadge(state) {
+function makeStateBadge(state, badgeLabel = STATE_META[state].label) {
     const meta = STATE_META[state];
     const badge = document.createElement("span");
     badge.className = `state-badge state-${state}`;
@@ -197,7 +197,7 @@ function makeStateBadge(state) {
     glyph.setAttribute("aria-hidden", "true");
     glyph.textContent = meta.glyph;
     const label = document.createElement("span");
-    label.textContent = meta.label;
+    label.textContent = badgeLabel;
     badge.append(glyph, label);
     return badge;
 }
@@ -205,11 +205,17 @@ function makeStateBadge(state) {
 function createPrinterCard(printer) {
     const state = displayState(printer);
     const name = printerName(printer);
+    const connection = printer.connection && typeof printer.connection === "object"
+        ? printer.connection
+        : null;
+    const badgeLabel = printer.online && connection && !printer.last_updated
+        ? "No report"
+        : STATE_META[state].label;
     const card = document.createElement("article");
     card.className = `camera-card printer-card is-${state}`;
     card.dataset.printerCard = "";
     card.dataset.state = state;
-    card.setAttribute("aria-label", `${name}: ${STATE_META[state].label}`);
+    card.setAttribute("aria-label", `${name}: ${badgeLabel}`);
 
     const header = document.createElement("div");
     header.className = "camera-header";
@@ -217,16 +223,35 @@ function createPrinterCard(printer) {
     title.dir = "auto";
     title.textContent = name;
     title.title = name;
-    header.append(title, makeStateBadge(state));
+    header.append(title, makeStateBadge(state, badgeLabel));
 
     const details = document.createElement("div");
     details.className = "printer-status";
 
-    if (state === "offline") {
+    if (connection && connection.code !== "reporting") {
+        const note = document.createElement("p");
+        note.className = "printer-note connection-note";
+        const label = document.createElement("strong");
+        label.textContent = textOrEmpty(connection.label);
+        const guidance = document.createElement("span");
+        guidance.textContent = textOrEmpty(connection.detail);
+        note.append(label, guidance);
+        if (connection.last_report_age_seconds !== null) {
+            const age = toFiniteNumber(connection.last_report_age_seconds);
+            if (Number.isFinite(age)) {
+                const lastReport = document.createElement("span");
+                lastReport.textContent = `Last report ${formatDuration(age / 60)} ago`;
+                note.append(lastReport);
+            }
+        }
+        details.append(note);
+    } else if (state === "offline") {
         const note = document.createElement("p");
         note.className = "printer-note";
         note.textContent = "Not reporting. Check power and network.";
         details.append(note);
+    }
+    if (state === "offline" || (connection && connection.code !== "reporting" && !printer.last_updated)) {
         card.append(header, details);
         return card;
     }

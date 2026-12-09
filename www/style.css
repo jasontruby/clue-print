@@ -1530,6 +1530,18 @@ rect.run-band-offline {
     color: #d3dae6;
 }
 
+.connection-note {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.connection-note strong {
+    color: #fff;
+}
+
 .grid-container.is-stale .printer-card {
     filter: grayscale(0.85);
     opacity: 0.7;

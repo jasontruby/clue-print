@@ -14,9 +14,11 @@ from datetime import datetime, timedelta, timezone
 import paho.mqtt.client as mqtt
 from flask import Flask, Response, jsonify, request
 
+from app.connection_diagnostics import connection_diagnostic
 from app.history_store import HistoryStore
 from app.log_sanitizer import install_log_redaction
 from app.mqtt_pushall import request_p1s_full_status
+from app.printer_config import read_printer_config, valid_serial
 from app.status_serializer import sanitize_printer_status
 
 app = Flask(__name__)
@@ -65,43 +67,7 @@ def max_printers_limit():
 
 def load_config():
     """Load and validate the required host-mounted printer configuration."""
-    with open(CONFIG_FILE, encoding="utf-8") as config_file:
-        data = json.load(config_file)
-
-    printers = data.get("printers") if isinstance(data, dict) else data
-    if not isinstance(printers, list):
-        raise ValueError("Printer configuration is invalid")
-    max_printers = max_printers_limit()
-    if max_printers is not None and len(printers) > max_printers:
-        raise ValueError("Printer configuration exceeds MAX_PRINTERS")
-
-    normalized = []
-    seen_ids = set()
-    required_fields = ("name", "model", "ip", "access_code")
-    for index, printer in enumerate(printers, start=1):
-        if not isinstance(printer, dict) or any(
-            not isinstance(printer.get(field), str) or not printer[field].strip()
-            for field in required_fields
-        ):
-            raise ValueError("Printer configuration contains an invalid entry")
-        serial = printer.get("serial", "")
-        if serial is not None and not isinstance(serial, str):
-            raise ValueError("Printer configuration contains an invalid serial")
-
-        printer_id = printer.get("id", index)
-        if isinstance(printer_id, bool):
-            raise ValueError("Printer configuration contains an invalid id")
-        try:
-            printer_id = int(printer_id)
-        except (TypeError, ValueError) as error:
-            raise ValueError("Printer configuration contains an invalid id") from error
-        if printer_id in seen_ids:
-            raise ValueError("Printer configuration contains duplicate ids")
-        seen_ids.add(printer_id)
-
-        normalized.append({**printer, "id": printer_id})
-
-    return normalized
+    return read_printer_config(CONFIG_FILE, max_printers_limit())
 
 
 def parse_bambu_status(payload):
@@ -112,8 +78,8 @@ def parse_bambu_status(payload):
     """
     try:
         data = json.loads(payload)
-        print_data = data.get("print", {})
-        if not isinstance(print_data, dict):
+        print_data = data.get("print")
+        if not isinstance(print_data, dict) or not print_data:
             return None
 
         state = print_data.get("gcode_state")
@@ -165,12 +131,34 @@ def on_connect(client, userdata, flags, result_code):
         logger.warning("MQTT connection failed for printer %s", printer_id)
         with status_lock:
             printer_status[printer_id]["connected"] = False
+            printer_status[printer_id]["connection_code"] = (
+                "authentication_failed" if result_code in (4, 5) else "broker_rejected"
+            )
         record_history(printer_id)
         return
 
-    client.subscribe(f"device/{userdata['serial']}/report")
     with status_lock:
-        printer_status[printer_id]["connected"] = True
+        current = printer_status[printer_id]
+        current["connected"] = True
+        current["subscription_mid"] = None
+        current["connection_code"] = "subscribing"
+    try:
+        result, mid = client.subscribe(f"device/{userdata['serial']}/report")
+    except (OSError, ValueError, RuntimeError) as error:
+        with status_lock:
+            printer_status[printer_id]["connection_code"] = "subscription_failed"
+        logger.warning(
+            "MQTT subscription failed for printer %s (%s)", printer_id, type(error).__name__
+        )
+        return
+    with status_lock:
+        current["subscription_mid"] = mid
+        current["connection_code"] = (
+            "subscribing" if result == mqtt.MQTT_ERR_SUCCESS else "subscription_failed"
+        )
+    if result != mqtt.MQTT_ERR_SUCCESS:
+        logger.warning("MQTT subscription failed for printer %s", printer_id)
+        return
 
     try:
         request_p1s_full_status(client, userdata["serial"], userdata["model"])
@@ -180,6 +168,31 @@ def on_connect(client, userdata, flags, result_code):
             printer_id,
             type(error).__name__,
         )
+        with status_lock:
+            printer_status[printer_id]["connection_code"] = "request_failed"
+
+
+def on_connect_fail(client, userdata):
+    printer_id = userdata["printer_id"]
+    with status_lock:
+        current = printer_status[printer_id]
+        current["connected"] = False
+        current["connection_code"] = "connection_failed"
+    logger.warning("MQTT connection attempt failed for printer %s", printer_id)
+    record_history(printer_id)
+
+
+def on_subscribe(client, userdata, mid, granted_qos):
+    printer_id = userdata["printer_id"]
+    with status_lock:
+        current = printer_status[printer_id]
+        if mid != current.get("subscription_mid"):
+            return
+        if not granted_qos or any(qos not in (0, 1, 2) for qos in granted_qos):
+            current["connection_code"] = "subscription_failed"
+            logger.warning("MQTT subscription rejected for printer %s", printer_id)
+        elif current.get("connection_code") == "subscribing":
+            current["connection_code"] = "waiting_report"
 
 
 def on_message(client, userdata, message):
@@ -191,6 +204,7 @@ def on_message(client, userdata, message):
     with status_lock:
         current = printer_status[printer_id]
         current["connected"] = True
+        current["connection_code"] = "reporting"
         current["last_updated"] = datetime.now(timezone.utc)
         # Merge only the fields present in this report; partial reports must not zero the rest.
         for key in (
@@ -218,6 +232,11 @@ def on_disconnect(client, userdata, result_code):
     with status_lock:
         if printer_id in printer_status:
             printer_status[printer_id]["connected"] = False
+            # A disconnect after a rejected CONNACK must retain the actionable cause.
+            if printer_status[printer_id].get("connection_code") not in (
+                "authentication_failed", "broker_rejected",
+            ):
+                printer_status[printer_id]["connection_code"] = "disconnected"
     record_history(printer_id)
 
 
@@ -226,6 +245,7 @@ def connect_printer_mqtt(printer):
     with status_lock:
         printer_status[printer_id] = {
             "connected": False,
+            "connection_code": "connecting",
             "print_status": "offline",
             "print_file": "",
             "print_progress": 0,
@@ -244,6 +264,13 @@ def connect_printer_mqtt(printer):
     serial = serial.strip()
     if not serial:
         logger.warning("Skipping MQTT connection for printer %s without a serial", printer_id)
+        with status_lock:
+            printer_status[printer_id]["connection_code"] = "missing_serial"
+        return
+    if not valid_serial(serial):
+        logger.warning("Skipping MQTT connection for printer %s with an invalid serial", printer_id)
+        with status_lock:
+            printer_status[printer_id]["connection_code"] = "invalid_serial"
         return
 
     try:
@@ -256,6 +283,8 @@ def connect_printer_mqtt(printer):
         client.tls_set(cert_reqs=ssl.CERT_NONE)
         client.tls_insecure_set(True)
         client.on_connect = on_connect
+        client.on_connect_fail = on_connect_fail
+        client.on_subscribe = on_subscribe
         client.on_message = on_message
         client.on_disconnect = on_disconnect
         client.reconnect_delay_set(min_delay=1, max_delay=60)
@@ -263,6 +292,8 @@ def connect_printer_mqtt(printer):
         client.loop_start()
         mqtt_clients[printer_id] = client
     except (OSError, ValueError, RuntimeError) as error:
+        with status_lock:
+            printer_status[printer_id]["connection_code"] = "connection_failed"
         logger.warning(
             "Unable to connect to printer %s (%s)",
             printer_id,
@@ -332,6 +363,7 @@ def _dashboard_status(printer):
         "ams_slots": telemetry.get("ams", []),
         "alerts": [],
         "last_updated": last_updated.isoformat() if last_updated else None,
+        "connection": connection_diagnostic(telemetry, printer["model"]),
     }
     return sanitize_printer_status(
         raw, secrets=(printer.get("access_code", ""), printer.get("serial", ""))

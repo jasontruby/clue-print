@@ -187,6 +187,10 @@ JSON check. Do not continue until the check finishes without an
 error. This check verifies JSON formatting; it does not verify that
 the printer details are correct.
 
+For record-level checks and model guidance, use the local
+`app.printer_diagnostics check` command in section 12. It reads
+the private file without changing it or contacting printers.
+
 Restrict access to the private file:
 
   .\scripts\lock_config_acl.ps1 -ConfigPath "C:\clue-print\config\printers.json"
@@ -1332,8 +1336,8 @@ name and a state badge that pairs a symbol with a text label.
 The dashboard uses six states:
 
 - Error (badge symbol `!`): solid red card outline.
-- Offline: dark dashed card outline. The card body shows
-  only `Not reporting. Check power and network.`
+- Offline: dark dashed card outline. The card body explains
+  the connection stage and a suggested local check.
 - Paused: dashed amber card outline.
 - Printing, Finished, and Idle: identified by their
   state badges.
@@ -1348,6 +1352,19 @@ shows:
 - Loaded materials: AMS slot chips showing material type,
   sub-brand name, or `Empty`, with a left color bar matching
   each spool's hex color when present.
+
+Connection diagnostics. Cards distinguish connecting, missing/invalid
+serial, connection failure, rejected login, rejected MQTT
+subscription, waiting for reports, failed initial P1S refresh,
+and disconnected states. These are passive observations of the
+existing MQTT client, not browser-triggered network tests.
+Before the first report, a connected card says `No report`
+instead of `Idle` and hides unreported readings. If a connected
+printer has not reported for more than 120 seconds, it shows
+`Reports delayed` with the last report age; displayed readings
+are last-known values. This is separate from the browser's
+15-second dashboard-fetch freshness warning. A quiet printer
+is not necessarily disconnected.
 
 History view. Selecting History opens the print-history
 screen:
@@ -1418,6 +1435,95 @@ recorded progress:
   sooner than print-run summaries (90 days vs. 365 days by
   default). For an older run whose samples have expired, the
   window explains that no progress samples remain.
+
+LOCAL PRINTER SETUP AND DIAGNOSTICS
+-----------------------------------
+
+Setup remains file-only. There is no web setup wizard, config
+editor, reconnect button, or browser-triggered scan. Run these
+standard-library Python commands from the repository folder.
+On Raspberry Pi use `python3` instead of `py -3` for offline
+checks. No extra Python packages are needed.
+
+Validate the private inventory without network traffic:
+
+     py -3 -m app.printer_diagnostics check --config .\config\printers.json
+
+Checks cover positive unique IDs, required fields, missing or
+invalid serials, duplicate IPs/serials, example credentials,
+access-code whitespace, retired hardware, and approved target
+subnets. Errors identify record positions, not credentials.
+An empty inventory fails the check. Unknown models produce a
+warning and use conservative passive-MQTT guidance. The
+example inventory intentionally fails: replace its reserved
+addresses and dummy credentials in your private file.
+
+Profiles describe application behavior, not hardware detection:
+P1S gets the existing approved info-only full-status request
+on connection; X1C, X1E, H2D, H2C and X2D are passive
+subscribers. Unknown models never enable refresh commands.
+All profiles leave cameras disabled and never open other ports.
+The loader normalizes recognized model whitespace/case; profiles do not
+rewrite configuration or guess serials/access codes.
+
+Optional TCP/TLS check, only on the approved dashboard host:
+
+     py -3 -m app.printer_diagnostics check --probe --source-ip "<approved-host-main-ip>"
+
+Replace the placeholder with the dashboard host's reserved
+192.168.2.x address. The command binds to that local source
+address; it does not choose another interface if binding fails.
+This cannot verify that a DHCP reservation or firewall rule is
+approved: the administrator must confirm both first. Do not
+run network checks from another workstation or Pi without
+approval under CONSTRAINTS.md. Targets must be host addresses
+in 192.168.1.0/24 or 192.168.6.0/24; DNS names, other networks,
+and network/broadcast addresses are rejected before probing.
+
+Add `--printer-id 7` to test one configured printer, or
+`--timeout 1` to set the per-stage timeout in seconds (default
+2, allowed 0.2-5). At most eight probes run concurrently;
+there is no inventory-size cap. Configuration errors prevent
+all probing until fixed. A failed printer does not stop the
+remaining probes.
+
+A successful TLS check does not prove MQTT authentication,
+subscription, printer identity, or telemetry. Like the existing
+LAN service, it accepts self-signed certificates without
+identity verification. No MQTT login, subscription, publish,
+or credential transmission occurs in the diagnostic command.
+Use the passive card diagnostics to distinguish login,
+subscription and report failures. Edit secrets locally, protect
+the file again, then restart the service when changes are ready.
+
+Optional discovery, only when explicitly invoked by an operator:
+
+     py -3 -m app.printer_diagnostics discover --subnet 192.168.6.0/24 --source-ip "<approved-host-main-ip>"
+
+The only other accepted subnet is `192.168.1.0/24`. Discovery
+checks 254 host addresses in one chosen subnet on TCP 8883
+only, using the same source binding, timeout and eight-worker
+limit. It sends no application payloads. There is no broadcast,
+multicast, UDP, DNS discovery, scheduled scan or port override.
+It never opens TCP 990, TCP 322, or a new firewall rule.
+Results are local IP candidates, not confirmed printers or
+detected models. No response does not prove absence. Review
+candidates against the private inventory before manually
+adding a record; discovery never writes a file.
+
+Exit codes: 0 means offline checks passed, all selected TLS
+probes passed, or discovery completed (possibly no candidates);
+1 means configuration/probe failures or incomplete discovery
+due to network errors; 2 means invalid options or unreadable
+configuration. Run `--help`, `check --help`, or
+`discover --help` for all options.
+
+Useful next admin features (recommendations, not enabled):
+sanitized support-bundle export, sustained-offline/stale-report
+alerts with maintenance-window suppression, and a read-only
+inventory reconciliation report. Keep these separate from
+printer control, automatic configuration writes and network
+policy changes.
 
 COMMANDS
 --------
@@ -1695,6 +1801,9 @@ browser or fetched with `curl` or `Invoke-RestMethod`:
 
 - `GET /api/status/printers`: returns the sanitized live status
   JSON list for all configured printers (no query parameters).
+  The `connection` object contains `code`, `label`, `detail`
+  and `last_report_age_seconds` (null before the first report).
+  These are passive diagnostics; no probe or scan is triggered.
 - `GET /api/status/printers/<printer_id>`: returns sanitized
   live status JSON for one integer printer ID, or HTTP 404 (no
   query parameters).
@@ -1752,6 +1861,8 @@ Automatic refresh intervals and timeouts.
   timeout.
 - Server-side MQTT clients reconnect automatically with a
   1-to-60-second backoff.
+- Printer report diagnostics warn after 120 seconds without
+  telemetry; successful API fetches do not clear this warning.
 - History retention cleanup runs on startup and at most once
   per hour when new updates are recorded.
 

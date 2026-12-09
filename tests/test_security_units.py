@@ -3,6 +3,8 @@ import json
 import logging
 from unittest.mock import MagicMock
 
+import pytest
+
 from app.log_sanitizer import SecretRedactingFilter
 from app.mqtt_pushall import request_p1s_full_status
 from app.status_serializer import sanitize_printer_status
@@ -10,6 +12,7 @@ from app.status_serializer import sanitize_printer_status
 
 def test_pushall_publishes_only_for_p1s():
     client = MagicMock()
+    client.publish.return_value.rc = 0
     sent = request_p1s_full_status(client, serial="DUMMY_P1S_001", model="P1S")
 
     assert sent is True
@@ -17,6 +20,14 @@ def test_pushall_publishes_only_for_p1s():
     topic, payload = client.publish.call_args[0][:2]
     assert topic == "device/DUMMY_P1S_001/request"
     assert json.loads(payload)["pushing"]["command"] == "pushall"
+
+
+def test_pushall_surfaces_a_failed_queue_without_retrying():
+    client = MagicMock()
+    client.publish.return_value.rc = 4
+    with pytest.raises(RuntimeError, match="could not be queued"):
+        request_p1s_full_status(client, serial="DUMMY_P1S_001", model=" p1s ")
+    client.publish.assert_called_once()
 
 
 def test_pushall_blocked_for_non_p1s_models():

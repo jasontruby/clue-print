@@ -76,7 +76,9 @@ jobs:
         run: pip install pytest -r api/requirements.txt
 
       - name: Run unit and integration suite
-        run: pytest tests/ -m "not e2e" -v
+        run: |
+          pytest tests/ -m "not e2e" -v
+          node --test tests/test_printer_cards.cjs
 
   container-audit-e2e:
     name: Gate 3 - Container Security Audit & 1080p Kiosk E2E

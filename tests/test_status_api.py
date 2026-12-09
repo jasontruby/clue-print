@@ -1,8 +1,12 @@
 import csv
 import io
 import json
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
+import pytest
+
+from app.connection_diagnostics import connection_diagnostic
 from app.history_store import HistoryStore
 from api import status_api
 
@@ -313,6 +317,8 @@ def test_mqtt_connect_callback_requests_full_status_only_for_p1s(monkeypatch):
     for printer_id, model in ((1, "P1S"), (2, "X1E")):
         status_api.printer_status[printer_id] = {"connected": False}
         client = MagicMock()
+        client.subscribe.return_value = (0, 7)
+        client.publish.return_value.rc = 0
         userdata = {
             "printer_id": printer_id,
             "serial": f"SERIAL_{printer_id}",
@@ -387,3 +393,108 @@ def test_main_starts_status_server_without_waiting_for_mqtt_connections(monkeypa
     assert events[0] == "redacted"
     assert events[1][0] == "thread-created"
     assert events[2:] == ["mqtt-thread-started", "api-started"]
+
+
+def test_connection_diagnostics_follow_login_subscription_reports_and_reconnect(monkeypatch):
+    monkeypatch.setattr(status_api, "printer_status", {1: {"connected": False}})
+    monkeypatch.setattr(status_api, "record_history", lambda printer_id: None)
+    userdata = {"printer_id": 1, "serial": "CANARY_SERIAL", "model": "X1E"}
+    client = MagicMock()
+    client.subscribe.return_value = (0, 7)
+    current = status_api.printer_status[1]
+
+    status_api.on_connect_fail(client, userdata)
+    assert current["connection_code"] == "connection_failed"
+    status_api.on_connect(client, userdata, {}, 5)
+    status_api.on_disconnect(client, userdata, 5)
+    assert current["connection_code"] == "authentication_failed"
+    assert not current["connected"]
+    status_api.on_connect(client, userdata, {}, 0)
+    assert current["connection_code"] == "subscribing"
+    status_api.on_subscribe(client, userdata, 99, (0,))
+    assert current["connection_code"] == "subscribing"
+    status_api.on_subscribe(client, userdata, 7, (0,))
+    assert current["connection_code"] == "waiting_report"
+    client.publish.assert_not_called()
+
+    # Non-telemetry traffic must not make the printer look like it is reporting.
+    for payload in ({"info": {"result": "ok"}}, {"print": {}}):
+        status_api.on_message(client, userdata, MagicMock(payload=json.dumps(payload)))
+        assert current["connection_code"] == "waiting_report"
+    status_api.on_message(client, userdata, MagicMock(
+        payload=json.dumps({"print": {"gcode_state": "IDLE", "bed_temper": 21}})
+    ))
+    assert current["connection_code"] == "reporting"
+    reported_at = current["last_updated"]
+    assert connection_diagnostic(current, "X1E", reported_at)["code"] == "reporting"
+    assert connection_diagnostic(
+        current, "X1E", reported_at + timedelta(seconds=120)
+    )["code"] == "reporting"
+    stale = connection_diagnostic(current, "X1E", reported_at + timedelta(seconds=121))
+    assert stale["code"] == "stale_report"
+    assert stale["last_report_age_seconds"] == 121
+    status_api.on_disconnect(client, userdata, 1)
+    assert current["connection_code"] == "disconnected"
+    status_api.on_connect(client, userdata, {}, 0)
+    assert current["connection_code"] == "subscribing"
+
+
+@pytest.mark.parametrize("subscribe_result,granted_qos", [(4, (0,)), (0, (128,)), (0, ())])
+def test_subscription_failures_are_actionable(monkeypatch, subscribe_result, granted_qos):
+    monkeypatch.setattr(status_api, "printer_status", {1: {}})
+    client = MagicMock()
+    client.subscribe.return_value = (subscribe_result, 7)
+    userdata = {"printer_id": 1, "serial": "CANARY_SERIAL", "model": "X1E"}
+    status_api.on_connect(client, userdata, {}, 0)
+    if subscribe_result == 0:
+        status_api.on_subscribe(client, userdata, 7, granted_qos)
+    assert status_api.printer_status[1]["connection_code"] == "subscription_failed"
+    client.publish.assert_not_called()
+
+
+def test_missing_serial_and_failed_p1s_request_are_reported(monkeypatch):
+    monkeypatch.setattr(status_api, "printer_status", {})
+    mqtt_client = MagicMock()
+    monkeypatch.setattr(status_api.mqtt, "Client", mqtt_client)
+    status_api.connect_printer_mqtt({"id": 1, "model": "P1S"})
+    mqtt_client.assert_not_called()
+    assert status_api.printer_status[1]["connection_code"] == "missing_serial"
+    status_api.connect_printer_mqtt({"id": 2, "model": "P1S", "serial": "invalid/#"})
+    mqtt_client.assert_not_called()
+    assert status_api.printer_status[2]["connection_code"] == "invalid_serial"
+
+    client = MagicMock()
+    client.subscribe.return_value = (0, 7)
+    client.publish.return_value.rc = 4
+    userdata = {"printer_id": 1, "serial": "CANARY_SERIAL", "model": "P1S"}
+    status_api.on_connect(client, userdata, {}, 0)
+    status_api.on_subscribe(client, userdata, 7, (0,))
+    assert status_api.printer_status[1]["connection_code"] == "request_failed"
+
+
+def test_subscription_exception_is_reported_without_stopping_the_callback(monkeypatch, caplog):
+    monkeypatch.setattr(status_api, "printer_status", {1: {}})
+    client = MagicMock()
+    client.subscribe.side_effect = ValueError("CANARY_SERIAL")
+    userdata = {"printer_id": 1, "serial": "CANARY_SERIAL", "model": "P1S"}
+    status_api.on_connect(client, userdata, {}, 0)
+    assert status_api.printer_status[1]["connection_code"] == "subscription_failed"
+    client.publish.assert_not_called()
+    assert "CANARY_SERIAL" not in caplog.text
+
+
+def test_public_diagnostics_do_not_echo_connection_errors_or_model_secrets(monkeypatch):
+    printer = {
+        "id": 1, "name": "Printer", "model": "CANARY_SERIAL",
+        "serial": "CANARY_SERIAL", "access_code": "CANARY_CODE", "ip": "192.168.6.18",
+    }
+    monkeypatch.setattr(status_api, "printer_configs", [printer])
+    monkeypatch.setattr(status_api, "printer_status", {1: {
+        "connected": True, "connection_code": "waiting_report",
+        "last_updated": datetime.now(timezone.utc),
+        "error": "CANARY_SERIAL CANARY_CODE rtspx://private", "subscription_mid": 7,
+    }})
+    response = status_api.app.test_client().get("/api/status/printers/1")
+    assert response.get_json()["connection"]["code"] == "waiting_report"
+    for secret in ("CANARY_SERIAL", "CANARY_CODE", "192.168.6.18", "rtspx://", "subscription_mid"):
+        assert secret not in response.get_data(as_text=True)
