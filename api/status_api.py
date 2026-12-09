@@ -13,10 +13,11 @@ from datetime import datetime, timedelta, timezone
 
 import paho.mqtt.client as mqtt
 from flask import Flask, Response, jsonify, request
+from waitress import serve
 
 from app.connection_diagnostics import connection_diagnostic
 from app.history_store import HistoryStore
-from app.log_sanitizer import install_log_redaction
+from app.log_sanitizer import SecretRedactingFilter, install_log_redaction
 from app.mqtt_pushall import request_p1s_full_status
 from app.printer_config import read_printer_config, valid_serial
 from app.status_serializer import sanitize_printer_status
@@ -25,6 +26,9 @@ app = Flask(__name__)
 logger = logging.getLogger("flask.app")
 
 CONFIG_FILE = "/app/config/printers.json"
+SERVER_HOST = "127.0.0.1"
+SERVER_PORT = 5001
+SERVER_THREADS = 8
 printer_configs = []
 printer_status = {}
 mqtt_clients = {}
@@ -301,10 +305,38 @@ def connect_printer_mqtt(printer):
         )
 
 
+def _install_waitress_log_redaction(printers):
+    """Ensure Waitress server loggers also enforce SEC-02 secret redaction."""
+    secrets = []
+    for printer in printers:
+        secrets.extend([printer.get("access_code", ""), printer.get("serial", "")])
+    redactor = SecretRedactingFilter(secrets)
+    for logger_name in ("waitress", "waitress.queue"):
+        target_logger = logging.getLogger(logger_name)
+        target_logger.filters = [
+            existing
+            for existing in target_logger.filters
+            if not isinstance(existing, SecretRedactingFilter)
+        ]
+        target_logger.addFilter(redactor)
+        for handler in target_logger.handlers:
+            handler.filters = [
+                existing
+                for existing in handler.filters
+                if not isinstance(existing, SecretRedactingFilter)
+            ]
+            handler.addFilter(redactor)
+
+
 def initialize_status_api():
     global history_store, printer_configs
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     printer_configs = load_config()
     install_log_redaction(printer_configs)
+    _install_waitress_log_redaction(printer_configs)
     history_store = HistoryStore(
         db_path=os.environ.get("HISTORY_DB_PATH", "/app/data/history.sqlite3"),
         active_sample_seconds=os.environ.get("HISTORY_ACTIVE_SAMPLE_SECONDS", "60"),
@@ -666,7 +698,14 @@ def main():
         name="mqtt-connect",
         daemon=True,
     ).start()
-    app.run(host="0.0.0.0", port=5001, debug=False, threaded=True)
+    serve(
+        app,
+        host=SERVER_HOST,
+        port=SERVER_PORT,
+        threads=SERVER_THREADS,
+        ident=None,
+        expose_tracebacks=False,
+    )
 
 
 if __name__ == "__main__":

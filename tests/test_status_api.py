@@ -370,6 +370,7 @@ def test_partial_mqtt_reports_keep_fields_they_do_not_carry(monkeypatch):
 
 def test_main_starts_status_server_without_waiting_for_mqtt_connections(monkeypatch):
     events = []
+    serve_calls = []
 
     class BackgroundThread:
         def __init__(self, target, name, daemon):
@@ -377,6 +378,10 @@ def test_main_starts_status_server_without_waiting_for_mqtt_connections(monkeypa
 
         def start(self):
             events.append("mqtt-thread-started")
+
+    def fake_serve(wsgi_app, **kwargs):
+        serve_calls.append((wsgi_app, kwargs))
+        events.append("api-started")
 
     monkeypatch.setattr(status_api, "load_config", lambda: [])
     monkeypatch.setattr(
@@ -386,13 +391,19 @@ def test_main_starts_status_server_without_waiting_for_mqtt_connections(monkeypa
     fake_history.start.return_value = True
     monkeypatch.setattr(status_api, "HistoryStore", lambda **kwargs: fake_history)
     monkeypatch.setattr(status_api, "Thread", BackgroundThread)
-    monkeypatch.setattr(status_api.app, "run", lambda **kwargs: events.append("api-started"))
+    monkeypatch.setattr(status_api, "serve", fake_serve)
 
     status_api.main()
 
     assert events[0] == "redacted"
     assert events[1][0] == "thread-created"
     assert events[2:] == ["mqtt-thread-started", "api-started"]
+    assert len(serve_calls) == 1
+    wsgi_app, kwargs = serve_calls[0]
+    assert wsgi_app is status_api.app
+    assert kwargs["host"] == "127.0.0.1"
+    assert kwargs["port"] == 5001
+    assert kwargs["expose_tracebacks"] is False
 
 
 def test_connection_diagnostics_follow_login_subscription_reports_and_reconnect(monkeypatch):

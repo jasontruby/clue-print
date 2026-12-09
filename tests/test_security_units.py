@@ -1,6 +1,7 @@
 """Unit tests for SEC-01 (P1S pushall) and SEC-02 (redaction & allowlist)."""
 import json
 import logging
+import subprocess
 from unittest.mock import MagicMock
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from app.log_sanitizer import SecretRedactingFilter
 from app.mqtt_pushall import request_p1s_full_status
 from app.status_serializer import sanitize_printer_status
+from scripts import security_audit
 
 
 def test_pushall_publishes_only_for_p1s():
@@ -94,3 +96,164 @@ def test_status_serializer_redacts_secrets_from_public_text_fields():
     assert safe["name"] == "Printer [REDACTED]"
     assert safe["job_name"] == "[REDACTED_STREAM]"
     assert safe["ams_slots"] == [{"name": "PLA [REDACTED]"}]
+
+
+def _completed(args, returncode=0, stdout="", stderr=""):
+    return subprocess.CompletedProcess(
+        args=args, returncode=returncode, stdout=stdout, stderr=stderr
+    )
+
+
+def test_security_audit_detects_canaries_in_docker_and_child_logs_without_echoing():
+    canaries = ["CANARY_CODE_99", "CANARY_SERIAL_88", "rtspx://"]
+
+    for leak_target in ("docker-logs", "supervisor-log", "nginx-log"):
+        def fake_run(cmd, **_kwargs):
+            if cmd[:2] == ["docker", "logs"]:
+                body = "leaked CANARY_CODE_99" if leak_target == "docker-logs" else "clean"
+                return _completed(cmd, stdout=body)
+            if "/var/log/supervisor/*.log" in cmd[-1]:
+                body = (
+                    "status-api: CANARY_SERIAL_88"
+                    if leak_target == "supervisor-log"
+                    else ""
+                )
+                return _completed(cmd, stdout=body)
+            if "/var/log/nginx/*.log" in cmd[-1]:
+                body = (
+                    "GET rtspx://bblp:CANARY_CODE_99@192.168.6.11:322/live"
+                    if leak_target == "nginx-log"
+                    else ""
+                )
+                return _completed(cmd, stdout=body)
+            raise AssertionError(f"Unexpected command: {cmd}")
+
+        failures = security_audit.check_container_logs(
+            canaries, container_name="clue-print", run_cmd=fake_run
+        )
+
+        assert len(failures) == 1
+        assert "SEC-02: Canary secret leaked" in failures[0]
+        if leak_target == "docker-logs":
+            assert "container logs" in failures[0]
+        elif leak_target == "supervisor-log":
+            assert "/var/log/supervisor/*.log" in failures[0]
+        else:
+            assert "/var/log/nginx/*.log" in failures[0]
+        for canary in canaries:
+            assert canary not in failures[0]
+
+
+def test_security_audit_tolerates_clean_or_empty_child_log_globs():
+    canaries = ["CANARY_CODE_99", "CANARY_SERIAL_88", "rtspx://"]
+
+    def fake_run(cmd, **_kwargs):
+        return _completed(cmd, returncode=0, stdout="", stderr="")
+
+    failures = security_audit.check_container_logs(
+        canaries, container_name="clue-print", run_cmd=fake_run
+    )
+
+    assert failures == []
+
+
+def test_security_audit_fails_closed_on_docker_logs_and_exec_errors():
+    canaries = ["CANARY_CODE_99", "CANARY_SERIAL_88", "rtspx://"]
+
+    def failing_exit_run(cmd, **_kwargs):
+        return _completed(
+            cmd,
+            returncode=1,
+            stdout="",
+            stderr="secret CANARY_CODE_99 in stderr must not echo",
+        )
+
+    failures = security_audit.check_container_logs(
+        canaries, container_name="clue-print", run_cmd=failing_exit_run
+    )
+
+    assert len(failures) == 3
+    assert any("docker logs" in msg for msg in failures)
+    assert any("/var/log/supervisor/*.log" in msg for msg in failures)
+    assert any("/var/log/nginx/*.log" in msg for msg in failures)
+    for msg in failures:
+        assert "CANARY_CODE_99" not in msg
+
+    def raising_run(cmd, **_kwargs):
+        raise OSError("docker binary unavailable")
+
+    os_failures = security_audit.check_container_logs(
+        canaries, container_name="clue-print", run_cmd=raising_run
+    )
+    assert len(os_failures) == 3
+    assert all("OSError" in msg for msg in os_failures)
+
+
+def test_security_audit_non_root_uid_check():
+    assert (
+        security_audit.check_non_root_user(
+            container_name="clue-print",
+            run_cmd=lambda cmd, **_kw: _completed(cmd, stdout="1000\n"),
+        )
+        == []
+    )
+
+    root_failures = security_audit.check_non_root_user(
+        container_name="clue-print",
+        run_cmd=lambda cmd, **_kw: _completed(cmd, stdout="0\n"),
+    )
+    assert len(root_failures) == 1
+    assert "root" in root_failures[0].lower()
+
+    bad_uid_failures = security_audit.check_non_root_user(
+        container_name="clue-print",
+        run_cmd=lambda cmd, **_kw: _completed(cmd, stdout="not-a-uid\n"),
+    )
+    assert len(bad_uid_failures) == 1
+    assert "non-numeric" in bad_uid_failures[0]
+
+    exec_err_failures = security_audit.check_non_root_user(
+        container_name="clue-print",
+        run_cmd=lambda cmd, **_kw: _completed(cmd, returncode=125),
+    )
+    assert len(exec_err_failures) == 1
+    assert "125" in exec_err_failures[0]
+
+
+def test_security_audit_main_cli_exit_codes_and_output(monkeypatch, capsys):
+    monkeypatch.setattr(security_audit, "run_audit", lambda: [])
+    assert security_audit.main() == 0
+    assert "PASS:" in capsys.readouterr().out
+
+    monkeypatch.setattr(security_audit, "run_audit", lambda: ["SEC-02: test failure"])
+    assert security_audit.main() == 1
+    out = capsys.readouterr().out
+    assert "SECURITY AUDIT FAILED:" in out
+    assert "SEC-02: test failure" in out
+
+
+def test_security_audit_child_log_shell_command_handles_present_and_missing_globs(tmp_path):
+    (tmp_path / "app.log").write_text("line1\n", encoding="utf-8")
+    (tmp_path / "empty.log").write_text("", encoding="utf-8")
+
+    present = subprocess.run(
+        ["sh", "-c", security_audit._child_log_shell_command(f"{tmp_path}/*.log")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert present.returncode == 0
+    assert "line1" in present.stdout
+
+    missing = subprocess.run(
+        [
+            "sh",
+            "-c",
+            security_audit._child_log_shell_command(f"{tmp_path}/missing/*.log"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert missing.returncode == 0
+    assert missing.stdout == ""
