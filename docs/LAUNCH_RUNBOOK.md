@@ -3,10 +3,10 @@
 Target installation host: **Beelink MINI S12 Mini PC** (Intel 12th Gen 4-Core N95, 8 GB DDR4, 480 GB SSD, Dual HDMI). See [docs/SPEC.md](SPEC.md) for the designated hardware comparison and sizing caveats.
 
 ## 1. Pre-Launch Go / No-Go Checklist
-- [ ] All 4 GitHub Actions gates (`static-constraints`, `unit-and-integration`, `container-audit-e2e`, `arm-image-build`) are green on `main`, and the target release tag (e.g., `v1.1.0` or newer) is published to `ghcr.io/jasontruby/clue-print`.
+- [ ] All 4 GitHub Actions gates (`static-constraints`, `unit-and-integration`, `container-audit-e2e`, `arm-image-build`) are green on `main`, and the target release tag (e.g., `v1.3.0` or newer) is published to `ghcr.io/jasontruby/clue-print`.
 - [ ] Anthony revoked company-wide access to the Printer Inventory sheet and finalized camera (disabled by default; `go2rtc` omitted per SEC-04), viewer-auth, and repo decisions. *(P1S `pushall` approved.)*
-- [ ] Cait confirmed the Beelink MINI S12 has a static DHCP reservation on Main (`192.168.2.x`), wired Ethernet is connected, and UniFi permits `TCP 8883` only from the Beelink IP to `192.168.1.0/24` and `192.168.6.0/24` (`TCP 990` remains closed).
-- [ ] Lydia verified the six `192.168.1.x` printer IPs and *HBK HeatBreak Kid* access code.
+- [ ] Cait confirmed the Beelink MINI S12 has a reserved private LAN IP, wired Ethernet is connected, and the firewall permits `TCP 8883` from the Beelink IP to your printer subnet(s) (`TCP 990` and `TCP 1984` remain closed).
+- [ ] Printer inventory (names, models, private LAN IPv4 addresses, serials, and LAN access codes) is verified and up to date.
 
 ## 2. Beelink MINI S12 Host Pre-Flight (8 GB RAM / OPS-04)
 Sign into the Beelink as the dedicated dashboard account (`clue-print-dashboard`) and open Windows PowerShell in `C:\clue-print`.
@@ -17,7 +17,7 @@ Sign into the Beelink as the dedicated dashboard account (`clue-print-dashboard`
    ```
    Confirm the report shows:
    - Docker-supported Windows edition/build, virtualization enabled, WSL 2 healthy, and Docker Desktop Linux engine running.
-   - Wired Ethernet active on the reserved `192.168.2.x` Main address (prefer Ethernet over Wi-Fi 5; Bluetooth is not needed).
+   - Wired Ethernet active on the host's reserved private LAN address (prefer Ethernet over Wi-Fi 5; Bluetooth is not needed).
    - AC sleep and hibernate timeouts set to `0` (Never).
    - Adequate free space on the 480 GB SSD for SQLite history and separate backups.
 
@@ -40,29 +40,32 @@ Sign into the Beelink as the dedicated dashboard account (`clue-print-dashboard`
    $env:GHCR_PAT | docker login ghcr.io -u <github-user> --password-stdin
    docker compose pull
    ```
-2. Copy `config\printers.example.json` to `config\printers.json` (first time only) and populate every printer locally from the restricted inventory sheet (exclude retired *Freddie Printz Jr.* per OPS-02).
-3. **Validate the private config offline** (no network traffic, no secrets echoed):
+2. **Configure `config\printers.json` using the localhost-only Guided Setup Wizard** (recommended — runs strictly on `127.0.0.1:8081`, tests live read-only MQTT per printer, keeps secrets write-only, excludes retired *Freddie Printz Jr.* per `OPS-02`, validates offline, and re-locks NTFS ACLs on exit):
+   ```powershell
+   .\scripts\run-setup-wizard.ps1 -ServiceAccount "clue-print-dashboard"
+   ```
+   *(Manual alternative: copy `config\printers.example.json` to `config\printers.json` on first setup, populate real private RFC1918 LAN IPv4 records from the restricted inventory sheet, then run steps 3–4 below.)*
+3. **Validate the private config offline** (automatically run by the wizard; run manually after any Notepad edit — zero network traffic, zero secrets echoed):
    ```powershell
    docker compose run --rm --no-deps clue-print python3 -m app.printer_diagnostics check --config /app/config/printers.json
    ```
    Fix any reported record errors before proceeding.
-4. **Lock NTFS permissions (`SEC-05`):**
+4. **Lock NTFS permissions (`SEC-05`):** (automatically run when `-ServiceAccount` is passed to `run-setup-wizard.ps1`):
    ```powershell
    .\scripts\lock_config_acl.ps1 -ConfigPath "C:\clue-print\config\printers.json" -ServiceAccount "clue-print-dashboard"
    ```
    Re-run `.\scripts\check_beelink_preflight.ps1` to confirm the config JSON and ACL checks pass.
 5. *(Optional, approved Beelink host only)* Run the bounded TCP/TLS reachability check on `TCP 8883` before starting the dashboard:
    ```powershell
-   # Replace <beelink-ip> with the reserved 192.168.2.x address:
-   py -3 -m app.printer_diagnostics check --config .\config\printers.json --probe --source-ip "<beelink-ip>"
+   docker compose run --rm --no-deps clue-print python3 -m app.printer_diagnostics check --config /app/config/printers.json --probe
    ```
-   *(If Python is not installed on the Windows host, skip directly to step 6 and use the dashboard's passive card diagnostics.)*
-6. **Boot the hardened container in shadow mode:**
+   *(Add `--source-ip "<beelink-lan-ip>"` if running natively on a multi-NIC host. Live MQTT login/report verification is also available per printer inside `run-setup-wizard.ps1`.)*
+6. **Boot the hardened container:**
    ```powershell
    docker compose up -d
    docker compose ps
    ```
-7. **Immediately change the default local admin password** (required before leaving the screen unattended):
+7. **Immediately change the default local admin password** (required before leaving the screen unattended; unlocks internal Down/Active maintenance tracking via the footer **Admin** dialog and inline card buttons):
    ```powershell
    docker compose exec -it clue-print python3 -m app.admin_auth change-password
    ```
