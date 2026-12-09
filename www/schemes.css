@@ -482,7 +482,11 @@
 :root[data-scheme] .history-export-button,
 :root[data-scheme] .history-timeline-button,
 :root[data-scheme] .run-dialog-close,
-:root[data-scheme] .history-clear-button {
+:root[data-scheme] .history-clear-button,
+:root[data-scheme] .admin-open,
+:root[data-scheme] .admin-close,
+:root[data-scheme] #admin-sign-out,
+:root[data-scheme] .admin-dialog button[type="submit"] {
     border-color: var(--cp-line);
     background: var(--cp-raised);
     color: var(--cp-text);

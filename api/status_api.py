@@ -15,6 +15,7 @@ import paho.mqtt.client as mqtt
 from flask import Flask, Response, jsonify, request
 from waitress import serve
 
+from app.admin_http import register_admin_routes
 from app.connection_diagnostics import connection_diagnostic
 from app.history_store import HistoryStore
 from app.log_sanitizer import SecretRedactingFilter, install_log_redaction
@@ -23,6 +24,7 @@ from app.printer_config import read_printer_config, valid_serial
 from app.status_serializer import sanitize_printer_status
 
 app = Flask(__name__)
+register_admin_routes(app)
 logger = logging.getLogger("flask.app")
 
 CONFIG_FILE = "/app/config/printers.json"
