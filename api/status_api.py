@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import signal
 import ssl
 import sqlite3
 from threading import RLock, Thread
@@ -16,11 +17,17 @@ from flask import Flask, Response, jsonify, request
 from waitress import serve
 
 from app.admin_http import register_admin_routes
+from app.bambu_camera import CameraError
+from app.completion_photos import CompletionPhotoStore
 from app.connection_diagnostics import connection_diagnostic
 from app.history_store import HistoryStore
 from app.log_sanitizer import SecretRedactingFilter, install_log_redaction
 from app.mqtt_pushall import request_p1s_full_status
 from app.printer_config import read_printer_config, valid_serial
+from app.schedule_view import build_schedule_view
+from app.sheet_sync import SheetStatusStore, start_background_sync
+from app.snapshot_worker import SnapshotWorker
+from app.stage2_sync import Stage2Store, start_stage2_sync
 from app.status_serializer import sanitize_printer_status
 
 app = Flask(__name__)
@@ -36,6 +43,11 @@ printer_status = {}
 mqtt_clients = {}
 status_lock = RLock()
 history_store = None
+sheet_status_store = SheetStatusStore()
+sheet_sync_stop = None
+stage2_store = None
+stage2_sync_stop = None
+snapshot_worker = None
 MAX_HISTORY_EXPORT_ROWS = 10000
 
 RUN_EXPORT_COLUMNS = (
@@ -102,6 +114,7 @@ def parse_bambu_status(payload):
             "print_file": print_data.get("gcode_file"),
             "print_status": state,
             "ams": [],
+            "hms_error": bool(print_data.get("hms") or print_data.get("hms_error")),
         }
 
         ams_data = print_data.get("ams", {})
@@ -219,6 +232,8 @@ def on_message(client, userdata, message):
         ):
             if status[key] is not None:
                 current[key] = status[key]
+        if status.get("hms_error"):
+            current["hms_error"] = True
 
         new_state = (status["print_status"] or "").upper()
         if status["print_file"] or new_state in (
@@ -331,16 +346,21 @@ def _install_waitress_log_redaction(printers):
 
 
 def initialize_status_api():
-    global history_store, printer_configs
+    global history_store, printer_configs, sheet_sync_stop
+    global stage2_store, stage2_sync_stop, snapshot_worker
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    camera_setting = os.environ.get("ENABLE_CAMERA_SNAPSHOTS", "false").strip().lower()
+    if camera_setting not in ("true", "false"):
+        raise ValueError("ENABLE_CAMERA_SNAPSHOTS must be true or false")
     printer_configs = load_config()
     install_log_redaction(printer_configs)
     _install_waitress_log_redaction(printer_configs)
+    db_path = os.environ.get("HISTORY_DB_PATH", "/app/data/history.sqlite3")
     history_store = HistoryStore(
-        db_path=os.environ.get("HISTORY_DB_PATH", "/app/data/history.sqlite3"),
+        db_path=db_path,
         active_sample_seconds=os.environ.get("HISTORY_ACTIVE_SAMPLE_SECONDS", "60"),
         idle_sample_seconds=os.environ.get("HISTORY_IDLE_SAMPLE_SECONDS", "300"),
         sample_retention_days=os.environ.get("HISTORY_SAMPLE_RETENTION_DAYS", "90"),
@@ -348,6 +368,29 @@ def initialize_status_api():
     )
     if not history_store.start():
         logger.error("Historical storage is unavailable; live status will continue")
+    if os.environ.get("ACTIVE_DOWN_SHEET_ID"):
+        _, _, sheet_sync_stop = start_background_sync(sheet_status_store)
+    stage2_store = Stage2Store(db_path)
+    try:
+        stage2_store.initialize()
+    except (OSError, sqlite3.Error) as error:
+        logger.error("Stage 2 cache unavailable (%s); live status will continue", type(error).__name__)
+        stage2_store = None
+    if stage2_store is not None and (
+        os.environ.get("DRIVE_PRINT_DB_SHEET_ID")
+        or (
+            os.environ.get("ASANA_PROJECT_GID")
+            and os.environ.get("ASANA_READ_PAT")
+        )
+    ):
+        _, stage2_sync_stop = start_stage2_sync(stage2_store)
+    snapshot_worker = None
+    if camera_setting == "true":
+        completion_photos = CompletionPhotoStore(db_path)
+        completion_photos.initialize()
+        snapshot_worker = SnapshotWorker(
+            printer_configs, _dashboard_status, completion_store=completion_photos
+        )
 
 
 def connect_configured_printers():
@@ -360,7 +403,12 @@ def _dashboard_status(printer):
     with status_lock:
         telemetry = dict(printer_status.get(printer_id, {}))
 
-    online = telemetry.get("connected", False)
+    last_updated = telemetry.get("last_updated")
+    heartbeat_fresh = (
+        last_updated is None
+        or (datetime.now(timezone.utc) - last_updated).total_seconds() <= 120
+    )
+    online = bool(telemetry.get("connected", False) and heartbeat_fresh)
     raw_state = str(telemetry.get("print_status", "offline")).upper()
     state = {
         "RUNNING": "printing",
@@ -369,22 +417,42 @@ def _dashboard_status(printer):
         "FAILED": "error",
         "IDLE": "idle",
     }.get(raw_state, "offline" if not online else "idle")
+    if online and telemetry.get("hms_error"):
+        state = "hms_error"
     remaining = telemetry.get("print_time_remaining", 0)
     try:
         remaining = max(0, int(remaining))
     except (TypeError, ValueError):
         remaining = 0
 
-    last_updated = telemetry.get("last_updated")
     eta = None
     if last_updated and remaining:
         eta = (last_updated + timedelta(minutes=remaining)).isoformat()
+
+    sheet_status = sheet_status_store.snapshot()
+    sheet_entry = sheet_status.get(str(printer_id).lower()) or sheet_status.get(
+        "".join(ch for ch in str(printer["name"]).lower() if ch.isalnum())
+    )
+    is_down = bool(sheet_entry and sheet_entry.get("is_down"))
+
+    ip = str(printer.get("ip", ""))
+    octets = ip.split(".")
+    location = "Unknown"
+    if len(octets) == 4:
+        subnet = octets[2] if octets[:2] == ["192", "168"] else octets[0]
+        location = {
+            "1": "Default",
+            "2": "Main",
+            "6": "Print Farm",
+        }.get(subnet, "Other")
 
     raw = {
         "id": printer_id,
         "name": printer["name"],
         "model": printer["model"],
         "online": online,
+        "is_down": is_down,
+        "location": location,
         "state": state,
         "job_name": telemetry.get("print_file", ""),
         "progress_pct": telemetry.get("print_progress", 0),
@@ -399,9 +467,16 @@ def _dashboard_status(printer):
         "last_updated": last_updated.isoformat() if last_updated else None,
         "connection": connection_diagnostic(telemetry, printer["model"]),
     }
-    return sanitize_printer_status(
+    safe = sanitize_printer_status(
         raw, secrets=(printer.get("access_code", ""), printer.get("serial", ""))
     )
+    if snapshot_worker is not None:
+        metadata = snapshot_worker.metadata(printer_id, safe)
+        safe["snapshot"] = {"enabled": True, **metadata}
+        safe["snapshot_url"] = f"/api/printers/{printer_id}/snapshot.jpg"
+    else:
+        safe["snapshot"] = {"enabled": False, "available": False}
+    return safe
 
 
 def record_history(printer_id):
@@ -498,6 +573,116 @@ def get_printer_status(printer_id):
         if printer["id"] == printer_id:
             return jsonify(_dashboard_status(printer))
     return jsonify({"error": "Printer not found"}), 404
+
+
+@app.get("/api/printers")
+def get_printer_tiles():
+    group_by = request.args.get("group_by", "model").strip().lower()
+    if group_by not in ("model", "location"):
+        return jsonify({"error": "group_by must be model or location"}), 400
+    printers = [_dashboard_status(printer) for printer in printer_configs]
+    groups = {}
+    for printer in printers:
+        key = printer.get("model") if group_by == "model" else printer.get("location", "Unknown")
+        key = str(key or "Unknown")
+        groups.setdefault(key, []).append(printer)
+    result = [
+        {"key": key, "printers": sorted(value, key=lambda item: str(item["name"]).lower())}
+        for key, value in sorted(groups.items(), key=lambda item: item[0].lower())
+    ]
+    return jsonify({"group_by": group_by, "groups": result})
+
+
+@app.get("/api/printers/<int:printer_id>/snapshot.jpg")
+def get_printer_snapshot(printer_id):
+    if snapshot_worker is None:
+        return jsonify({"error": "Camera snapshots are disabled"}), 404
+    printer = next((item for item in printer_configs if item["id"] == printer_id), None)
+    if printer is None:
+        return jsonify({"error": "Printer not found"}), 404
+    status = _dashboard_status(printer)
+    try:
+        image = snapshot_worker.image_for(printer_id, status)
+    except CameraError:
+        logger.error("Completion photo unavailable for printer %s", printer_id)
+        return jsonify({"error": "Completion photo storage unavailable"}), 503
+    if image is None:
+        return jsonify({"error": "No camera snapshot has been captured yet"}), 404
+    age = max(0, int((datetime.now(timezone.utc) - image.captured_at).total_seconds()))
+    metadata = status["snapshot"]
+    response = Response(image.jpeg, content_type="image/jpeg")
+    response.set_etag(image.etag)
+    response.headers["Cache-Control"] = "private, no-cache"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Snapshot-Age-Seconds"] = str(age)
+    response.headers["X-Snapshot-Stale"] = "true" if metadata["stale"] else "false"
+    response.make_conditional(request)
+    return response
+
+
+@app.get("/api/farm/summary")
+def get_farm_summary():
+    printers = []
+    for printer in printer_configs:
+        status = _dashboard_status(printer)
+        if not status.get("is_down"):
+            printers.append(status)
+    counts = {"printing": 0, "idle": 0, "offline": 0, "error": 0}
+    finishing = []
+    for printer in printers:
+        state = printer["state"]
+        if state in counts:
+            counts[state] += 1
+        elif state == "hms_error":
+            counts["error"] += 1
+        remaining = printer.get("remaining_mins")
+        try:
+            remaining = int(remaining)
+        except (TypeError, ValueError):
+            remaining = 0
+        if state in ("printing", "paused") and 0 < remaining <= 60:
+            finishing.append({
+                "printer_id": printer["id"],
+                "name": printer["name"],
+                "job_name": printer.get("job_name", ""),
+                "remaining_minutes": remaining,
+                "eta": printer.get("eta"),
+            })
+    finishing.sort(key=lambda item: (item["remaining_minutes"], item["name"].lower()))
+    return jsonify({
+        "counts": counts,
+        "printing": counts["printing"],
+        "idle": counts["idle"],
+        "offline": counts["offline"],
+        "error": counts["error"],
+        "finishing_next_hour": finishing,
+    })
+
+
+@app.get("/api/schedule")
+def get_schedule():
+    if stage2_store is None:
+        return jsonify({"error": "Schedule data is unavailable"}), 503
+    raw_days = request.args.get("days", "7")
+    try:
+        horizon_days = int(raw_days)
+    except ValueError:
+        return jsonify({"error": "days must be an integer from 1 to 14"}), 400
+    if not 1 <= horizon_days <= 14:
+        return jsonify({"error": "days must be an integer from 1 to 14"}), 400
+    with status_lock:
+        live_status = {key: dict(value) for key, value in printer_status.items()}
+    try:
+        payload = build_schedule_view(
+            stage2_store.db_path,
+            printer_configs,
+            live_status,
+            horizon_days=horizon_days,
+        )
+    except (OSError, sqlite3.Error) as error:
+        logger.error("Unable to read schedule cache: %s", type(error).__name__)
+        return jsonify({"error": "Schedule data is unavailable"}), 503
+    return jsonify(payload)
 
 
 @app.get("/api/status/history/health")
@@ -694,20 +879,40 @@ def export_history_csv():
 
 
 def main():
-    initialize_status_api()
-    Thread(
-        target=connect_configured_printers,
-        name="mqtt-connect",
-        daemon=True,
-    ).start()
-    serve(
-        app,
-        host=SERVER_HOST,
-        port=SERVER_PORT,
-        threads=SERVER_THREADS,
-        ident=None,
-        expose_tracebacks=False,
-    )
+    previous_handler = signal.signal(signal.SIGTERM, _shutdown_signal)
+    try:
+        initialize_status_api()
+        Thread(
+            target=connect_configured_printers,
+            name="mqtt-connect",
+            daemon=True,
+        ).start()
+        if snapshot_worker is not None:
+            snapshot_worker.start()
+        serve(
+            app,
+            host=SERVER_HOST,
+            port=SERVER_PORT,
+            threads=SERVER_THREADS,
+            ident=None,
+            expose_tracebacks=False,
+        )
+    finally:
+        if snapshot_worker is not None:
+            snapshot_worker.stop()
+        for event in (sheet_sync_stop, stage2_sync_stop):
+            if event is not None:
+                event.set()
+        for client in list(mqtt_clients.values()):
+            client.loop_stop()
+            client.disconnect()
+        if history_store is not None:
+            history_store.close()
+        signal.signal(signal.SIGTERM, previous_handler)
+
+
+def _shutdown_signal(_signum, _frame):
+    raise SystemExit(0)
 
 
 if __name__ == "__main__":

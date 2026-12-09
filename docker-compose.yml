@@ -8,9 +8,16 @@ services:
     build: .
     container_name: clue-print
     restart: unless-stopped
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     ports:
       - "8080:8080"
-      # Port 1984 (go2rtc) is intentionally NOT published (SEC-04)
+      # Retired streaming-service port 1984 stays unpublished (SEC-04).
     environment:
       # No printer cap (OPS-01). Set a positive number only to impose one.
       - MAX_PRINTERS=unlimited
@@ -22,6 +29,15 @@ services:
       - HISTORY_IDLE_SAMPLE_SECONDS=300
       - HISTORY_SAMPLE_RETENTION_DAYS=90
       - HISTORY_EVENT_RETENTION_DAYS=365
+      # Optional read-only Active/Down sheet, Stage 2 cache, and camera snapshot controls (disabled by default).
+      - ACTIVE_DOWN_SHEET_ID=${ACTIVE_DOWN_SHEET_ID:-}
+      - ACTIVE_DOWN_SHEET_RANGE=${ACTIVE_DOWN_SHEET_RANGE:-Active Down!A:Z}
+      - GOOGLE_APPLICATION_CREDENTIALS=${GOOGLE_APPLICATION_CREDENTIALS:-}
+      - ASANA_PROJECT_GID=${ASANA_PROJECT_GID:-}
+      - ASANA_READ_PAT=${ASANA_READ_PAT:-}
+      - ASANA_WRITE_PAT=${ASANA_WRITE_PAT:-}
+      - ENABLE_ASANA_WRITES=${ENABLE_ASANA_WRITES:-false}
+      - ENABLE_CAMERA_SNAPSHOTS=${ENABLE_CAMERA_SNAPSHOTS:-false}
     volumes:
       # Windows: lock NTFS permissions with the script.
       # Linux: chmod 600 the host file (owned by UID 1000 to match container user clueprint).

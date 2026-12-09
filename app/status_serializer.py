@@ -20,6 +20,10 @@ SAFE_PRINTER_FIELDS = frozenset({
     "alerts",
     "last_updated",
     "connection",
+    "is_down",
+    "location",
+    "snapshot",
+    "snapshot_url",
 })
 RTSP_URL = re.compile(r"rtspx?://\S+", re.IGNORECASE)
 

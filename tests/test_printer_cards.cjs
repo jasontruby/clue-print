@@ -86,5 +86,10 @@ test("diagnostic messages are rendered as text, never executable markup", () => 
         connection: { code: "connection_failed", label: "Connection failed", detail: message },
     });
     assert.ok(text(result).includes(message));
-    assert.equal(elements(result).filter((item) => item.tag === "img").length, 0);
+    const note = elements(result).find((item) => item.className === "printer-note connection-note");
+    assert.ok(note);
+    assert.equal(elements(note).filter((item) => item.tag === "img").length, 0);
+    const images = elements(result).filter((item) => item.tag === "img");
+    assert.equal(images.length, 1);
+    assert.equal(images[0].src, "assets/cursed-benchy.jpg");
 });

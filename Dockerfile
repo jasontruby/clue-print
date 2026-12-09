@@ -1,12 +1,14 @@
 FROM debian:12-slim
 
-# Install dependencies (cameras are disabled by default; go2rtc is omitted per SEC-04).
+# Install dependencies (unused streaming-service binary is omitted per SEC-04;
+# ffmpeg supports optional direct TLS/RTSP snapshots when ENABLE_CAMERA_SNAPSHOTS=true).
 RUN apt-get update && apt-get install -y \
     bash \
     nginx \
     supervisor \
     python3 \
     python3-pip \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 # Dedicated non-root user (UID/GID 1000 matches standard Linux host accounts so
