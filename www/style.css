@@ -1530,6 +1530,18 @@ rect.run-band-offline {
     color: #d3dae6;
 }
 
+.connection-note {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.connection-note strong {
+    color: #fff;
+}
+
 .grid-container.is-stale .printer-card {
     filter: grayscale(0.85);
     opacity: 0.7;
@@ -1576,6 +1588,103 @@ rect.run-band-offline {
 
 .history-pending[hidden] {
     display: none;
+}
+
+.admin-open,
+.admin-close,
+#admin-sign-out,
+.admin-dialog button[type="submit"] {
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 8px;
+    padding: 8px 14px;
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    font: inherit;
+    cursor: pointer;
+}
+
+.admin-open:hover,
+.admin-close:hover,
+#admin-sign-out:hover,
+.admin-dialog button[type="submit"]:hover {
+    background: rgba(255, 255, 255, 0.22);
+}
+
+.admin-dialog {
+    width: min(420px, calc(100vw - 32px));
+    margin: auto;
+    padding: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 12px;
+    background: #17305d;
+    color: #fff;
+}
+
+.admin-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.55);
+}
+
+.admin-dialog-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.admin-dialog-header h2 {
+    font-size: 1.2rem;
+}
+
+.admin-note,
+.admin-warning {
+    margin-bottom: 12px;
+    font-size: 0.9rem;
+    line-height: 1.4;
+}
+
+.admin-warning {
+    color: #ffd27a;
+    font-weight: 600;
+}
+
+.admin-message {
+    min-height: 1.2em;
+    margin-bottom: 12px;
+    font-size: 0.9rem;
+}
+
+.admin-message[data-state="error"] {
+    color: #ffb4b4;
+}
+
+.admin-dialog form {
+    display: grid;
+    gap: 10px;
+}
+
+.admin-dialog label {
+    display: grid;
+    gap: 4px;
+    font-size: 0.9rem;
+}
+
+.admin-dialog input {
+    min-height: 36px;
+    padding: 6px 8px;
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    border-radius: 6px;
+    background: #fff;
+    color: #222;
+    font: inherit;
+}
+
+.admin-dialog [hidden] {
+    display: none;
+}
+
+#admin-sign-out {
+    margin-top: 12px;
 }
 
 @media (prefers-reduced-motion: reduce) {

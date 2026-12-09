@@ -23,10 +23,13 @@ services:
       - HISTORY_SAMPLE_RETENTION_DAYS=90
       - HISTORY_EVENT_RETENTION_DAYS=365
     volumes:
-      # Windows: lock NTFS permissions with the script. Linux: chmod 600 the host file.
+      # Windows: lock NTFS permissions with the script.
+      # Linux: chmod 600 the host file (owned by UID 1000 to match container user clueprint).
       - ./config/printers.json:/app/config/printers.json:ro
       # Use Docker-managed Linux storage so SQLite does not depend on Windows bind-mount locking.
       - history-data:/app/data
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
 

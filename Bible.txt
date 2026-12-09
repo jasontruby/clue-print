@@ -96,6 +96,18 @@ Move into the project folder:
 
   Set-Location C:\clue-print
 
+On the 8 GB Beelink MINI S12, copy the included WSL 2 memory-cap
+template before starting Docker workloads so WSL 2 leaves enough
+RAM for Windows and the local 1080p shop-TV browser:
+
+  Copy-Item .\config\beelink-mini-s12.wslconfig.example "$env:USERPROFILE\.wslconfig"
+  wsl --shutdown
+
+Then restart Docker Desktop and run the read-only host pre-flight
+check (it makes no changes and never prints printer credentials):
+
+  .\scripts\check_beelink_preflight.ps1
+
 The Docker Compose file can build the image from the project files
 or pull the published multi-architecture image from GitHub
 Container Registry. The Windows steps below build locally. For a
@@ -186,6 +198,10 @@ Correct the problem, save the file, close Notepad, and repeat the
 JSON check. Do not continue until the check finishes without an
 error. This check verifies JSON formatting; it does not verify that
 the printer details are correct.
+
+For record-level checks and model guidance, use the local
+`app.printer_diagnostics check` command in section 12. It reads
+the private file without changing it or contacting printers.
 
 Restrict access to the private file:
 
@@ -1327,13 +1343,22 @@ click after each reload, or start the browser with
 are `www/assets/sounds/bell.mp3` and `cheer.mp3`. Rebuild them
 with `python scripts/generate_sounds.py`.
 
+Admin sign-in. The footer Admin button opens a password-only
+dialog. There is no user name field. Signing in lets an operator
+change the local admin password, and that change requires the
+previous password. The dialog cannot start, pause, stop, or
+change a printer, and it cannot turn camera hardware on. If the
+password is still the default, the dialog says so without
+showing the password. Change it before leaving the screen
+unattended. See LOCAL ADMIN PASSWORD below.
+
 Printer cards and states. Each card displays the printer
 name and a state badge that pairs a symbol with a text label.
 The dashboard uses six states:
 
 - Error (badge symbol `!`): solid red card outline.
-- Offline: dark dashed card outline. The card body shows
-  only `Not reporting. Check power and network.`
+- Offline: dark dashed card outline. The card body explains
+  the connection stage and a suggested local check.
 - Paused: dashed amber card outline.
 - Printing, Finished, and Idle: identified by their
   state badges.
@@ -1348,6 +1373,19 @@ shows:
 - Loaded materials: AMS slot chips showing material type,
   sub-brand name, or `Empty`, with a left color bar matching
   each spool's hex color when present.
+
+Connection diagnostics. Cards distinguish connecting, missing/invalid
+serial, connection failure, rejected login, rejected MQTT
+subscription, waiting for reports, failed initial P1S refresh,
+and disconnected states. These are passive observations of the
+existing MQTT client, not browser-triggered network tests.
+Before the first report, a connected card says `No report`
+instead of `Idle` and hides unreported readings. If a connected
+printer has not reported for more than 120 seconds, it shows
+`Reports delayed` with the last report age; displayed readings
+are last-known values. This is separate from the browser's
+15-second dashboard-fetch freshness warning. A quiet printer
+is not necessarily disconnected.
 
 History view. Selecting History opens the print-history
 screen:
@@ -1419,6 +1457,95 @@ recorded progress:
   default). For an older run whose samples have expired, the
   window explains that no progress samples remain.
 
+LOCAL PRINTER SETUP AND DIAGNOSTICS
+-----------------------------------
+
+Setup remains file-only. There is no web setup wizard, config
+editor, reconnect button, or browser-triggered scan. Run these
+standard-library Python commands from the repository folder.
+On Raspberry Pi use `python3` instead of `py -3` for offline
+checks. No extra Python packages are needed.
+
+Validate the private inventory without network traffic:
+
+     py -3 -m app.printer_diagnostics check --config .\config\printers.json
+
+Checks cover positive unique IDs, required fields, missing or
+invalid serials, duplicate IPs/serials, example credentials,
+access-code whitespace, retired hardware, and approved target
+subnets. Errors identify record positions, not credentials.
+An empty inventory fails the check. Unknown models produce a
+warning and use conservative passive-MQTT guidance. The
+example inventory intentionally fails: replace its reserved
+addresses and dummy credentials in your private file.
+
+Profiles describe application behavior, not hardware detection:
+P1S gets the existing approved info-only full-status request
+on connection; X1C, X1E, H2D, H2C and X2D are passive
+subscribers. Unknown models never enable refresh commands.
+All profiles leave cameras disabled and never open other ports.
+The loader normalizes recognized model whitespace/case; profiles do not
+rewrite configuration or guess serials/access codes.
+
+Optional TCP/TLS check, only on the approved dashboard host:
+
+     py -3 -m app.printer_diagnostics check --probe --source-ip "<approved-host-main-ip>"
+
+Replace the placeholder with the dashboard host's reserved
+192.168.2.x address. The command binds to that local source
+address; it does not choose another interface if binding fails.
+This cannot verify that a DHCP reservation or firewall rule is
+approved: the administrator must confirm both first. Do not
+run network checks from another workstation or Pi without
+approval under CONSTRAINTS.md. Targets must be host addresses
+in 192.168.1.0/24 or 192.168.6.0/24; DNS names, other networks,
+and network/broadcast addresses are rejected before probing.
+
+Add `--printer-id 7` to test one configured printer, or
+`--timeout 1` to set the per-stage timeout in seconds (default
+2, allowed 0.2-5). At most eight probes run concurrently;
+there is no inventory-size cap. Configuration errors prevent
+all probing until fixed. A failed printer does not stop the
+remaining probes.
+
+A successful TLS check does not prove MQTT authentication,
+subscription, printer identity, or telemetry. Like the existing
+LAN service, it accepts self-signed certificates without
+identity verification. No MQTT login, subscription, publish,
+or credential transmission occurs in the diagnostic command.
+Use the passive card diagnostics to distinguish login,
+subscription and report failures. Edit secrets locally, protect
+the file again, then restart the service when changes are ready.
+
+Optional discovery, only when explicitly invoked by an operator:
+
+     py -3 -m app.printer_diagnostics discover --subnet 192.168.6.0/24 --source-ip "<approved-host-main-ip>"
+
+The only other accepted subnet is `192.168.1.0/24`. Discovery
+checks 254 host addresses in one chosen subnet on TCP 8883
+only, using the same source binding, timeout and eight-worker
+limit. It sends no application payloads. There is no broadcast,
+multicast, UDP, DNS discovery, scheduled scan or port override.
+It never opens TCP 990, TCP 322, or a new firewall rule.
+Results are local IP candidates, not confirmed printers or
+detected models. No response does not prove absence. Review
+candidates against the private inventory before manually
+adding a record; discovery never writes a file.
+
+Exit codes: 0 means offline checks passed, all selected TLS
+probes passed, or discovery completed (possibly no candidates);
+1 means configuration/probe failures or incomplete discovery
+due to network errors; 2 means invalid options or unreadable
+configuration. Run `--help`, `check --help`, or
+`discover --help` for all options.
+
+Useful next admin features (recommendations, not enabled):
+sanitized support-bundle export, sustained-offline/stale-report
+alerts with maintenance-window suppression, and a read-only
+inventory reconciliation report. Keep these separate from
+printer control, automatic configuration writes and network
+policy changes.
+
 COMMANDS
 --------
 
@@ -1478,6 +1605,15 @@ parameters default to the values shown:
 
      .\scripts\lock_config_acl.ps1 -ConfigPath "C:\clue-print\config\printers.json" -ServiceAccount "clue-print-dashboard"
 
+Run read-only Beelink MINI S12 host pre-flight check (dashboard
+host, Windows PowerShell). Inspects OS, CPU/RAM/disk headroom,
+WSL 2 `.wslconfig` memory cap, Docker engine, AC sleep/hibernate
+settings (OPS-04), network interfaces (NET-02), and `printers.json`
+JSON/NTFS ACL status (SEC-05) without changing anything or printing
+credentials:
+
+     .\scripts\check_beelink_preflight.ps1
+
 Validate printer config JSON (dashboard host). Checks
 syntax without verifying printer credentials.
 
@@ -1508,6 +1644,27 @@ replacing the live database and removing old WAL/SHM sidecars:
      docker compose run --rm --no-deps clue-print python3 -m app.history_store restore /app/data/restore.sqlite3
      docker compose up -d
      docker compose exec -T clue-print rm -f /app/data/restore.sqlite3
+
+Reset the local admin password (runs `app.admin_auth` inside
+the running container, invoked from the dashboard host). There
+is no user name. This restores the default password `password`.
+It does not change printers, camera hardware, or
+`printers.json`. Use it when the current admin password is
+lost. On Raspberry Pi, prefix `docker compose` with `sudo`:
+
+     docker compose exec -T clue-print python3 -m app.admin_auth reset-password
+
+Change the local admin password from the console. The command
+asks for the previous password and the new password and does
+not display them. It refuses the change when the previous
+password is wrong. Prefer the prompts. `--previous` and `--new`
+work when a prompt is not possible, but they can be saved in
+shell history:
+
+     docker compose exec -it clue-print python3 -m app.admin_auth change-password
+
+The same change is available from the Admin button after
+signing in. That form also requires the previous password.
 
 Manually upload a history CSV to Google Drive (dashboard
 host only, using a separate host Python virtual environment
@@ -1553,10 +1710,13 @@ with `# APPROVED:P1S_PUSHALL`):
 
 Run runtime security audit (dashboard host or developer
 machine against a local running `clue-print` container
-on `http://127.0.0.1:8080`). Verifies SEC-02, SEC-03, and
-SEC-04: blocked routes return 403/404/405, host port 1984 is
-closed, and canary secrets from `config/printers.example.json`
-do not appear in status/history responses or container logs:
+on `http://127.0.0.1:8080`). Verifies SEC-02, SEC-03,
+SEC-04, and non-root execution: blocked routes return
+403/404/405, host port 1984 is closed, the container runs
+as a non-root UID, and canary secrets from
+`config/printers.example.json` do not appear in
+status/history responses, `docker logs`, or container
+supervisor/nginx child logs:
 
      python3 scripts/security_audit.py
 
@@ -1569,8 +1729,9 @@ files (`scripts/install-windows.ps1`, `web/settings.html`,
      bash scripts/init_upstream_overlay.sh
 
 Run automated tests (developer machine or CI, repo root).
-Runs the pytest suite covering `test_drive_uploader.py`,
-`test_farm_scale.py`, `test_history_store.py`,
+Runs the pytest suite covering `test_admin_auth.py`,
+`test_drive_uploader.py`, `test_farm_scale.py`,
+`test_history_store.py`, `test_printer_diagnostics.py`,
 `test_security_units.py`, `test_status_api.py`, and
 `test_ui_kiosk.py`:
 
@@ -1608,6 +1769,54 @@ from the approved inventory. Exclude retired printer *Freddie
 Printz Jr.* (OPS-02). Never commit `printers.json` to Git or
 edit `config/printers.example.json` with real data.
 
+LOCAL ADMIN PASSWORD
+--------------------
+
+The dashboard has a password-only local admin sign-in. There is
+no user name. Until it is changed, the password is `password`.
+Change it from the Admin button, or with the console
+`change-password` command. Both require the previous password.
+The `reset-password` command is the recovery path back to
+`password`. It must be run by someone who can already run
+Docker commands on the dashboard host.
+
+The password is stored as a salted hash on the `history-data`
+volume at `/app/data/admin_password.json`. It is not written to
+Git, API responses, or container logs. Recreating the container
+does not reset it. Restoring a history backup does not change
+it. Deleting the `history-data` volume removes the hash and
+returns the password to the default; use the reset command
+instead of deleting history.
+
+Signing in does not allow printer control. A request to enable
+camera hardware is still checked for admin permission and for a
+true or false requested state. The API then refuses the
+hardware operation while runtime compliance checks fail
+(CONSTRAINTS SEC-04; cameras are not approved). A valid admin
+sign-in does not remove those checks.
+
+Admin routes. These are the only write routes. Mutating
+requests must send the header `X-Admin-Request: 1`. The sign-in
+cookie is `HttpOnly`, `SameSite=Strict`, and limited to
+`/api/admin`. None of these routes return the password or its
+hash.
+
+- `GET /api/admin/session`: reports whether this browser is
+  signed in.
+- `POST /api/admin/session`: signs in with JSON `password`.
+- `DELETE /api/admin/session`: signs out.
+- `POST /api/admin/password`: changes the password. Requires a
+  current sign-in plus JSON `previous_password` and
+  `new_password`.
+- `POST /api/admin/services/camera`: checks admin permission
+  and that `enabled` is true or false, then refuses to start
+  camera hardware.
+
+Five wrong sign-in attempts lock the web form for 60 seconds.
+The console reset and change commands are not affected by that
+lock. Changing or resetting the password ends existing admin
+sign-in sessions.
+
 Environment variables. Container settings are defined under
 `environment` in `docker-compose.yml`. Variables read directly
 by the Python code and their defaults:
@@ -1619,6 +1828,9 @@ by the Python code and their defaults:
 - `HISTORY_DB_PATH` (default `/app/data/history.sqlite3`):
   SQLite database path inside the container, backed by the
   `history-data` Docker volume.
+- `ADMIN_AUTH_PATH` (default `/app/data/admin_password.json`):
+  salted admin password hash on the same volume. Leave it unset
+  in normal operation. Do not point it at a Git-tracked file.
 - `HISTORY_ACTIVE_SAMPLE_SECONDS` (default `60`): seconds
   between routine telemetry samples while printing or paused
   (minimum `1`).
@@ -1672,9 +1884,11 @@ Restarting after changes.
 HIDDEN COMMANDS AND UNDOCUMENTED BEHAVIOR
 -----------------------------------------
 
-This dashboard has no hidden commands, no admin pages, no
-login screen, and no write or printer-control routes.
-CONSTRAINTS rules enforce this design:
+This dashboard has no hidden commands and no printer-control
+routes. The footer Admin button is a password-only sign-in for
+the local admin password. It is not a printer settings page.
+`settings.html` and `setup.html` remain disabled. CONSTRAINTS
+rules enforce this design:
 
 - SEC-01: MQTT is read-only. At most one `.publish()` call
   exists (`app/mqtt_pushall.py`), limited to the info-only P1S
@@ -1689,12 +1903,17 @@ CONSTRAINTS rules enforce this design:
 
 Non-obvious behaviors that do exist:
 
-Read-only GET API endpoints. Every route below is GET-only
-on `http://<dashboard-ip>:8080` and can be opened directly in a
-browser or fetched with `curl` or `Invoke-RestMethod`:
+Read-only GET API endpoints. The status and history routes
+below are GET-only on `http://<dashboard-ip>:8080` and can be
+opened directly in a browser or fetched with `curl` or
+`Invoke-RestMethod`. The admin write routes are listed under
+LOCAL ADMIN PASSWORD and cannot change printers:
 
 - `GET /api/status/printers`: returns the sanitized live status
   JSON list for all configured printers (no query parameters).
+  The `connection` object contains `code`, `label`, `detail`
+  and `last_report_age_seconds` (null before the first report).
+  These are passive diagnostics; no probe or scan is triggered.
 - `GET /api/status/printers/<printer_id>`: returns sanitized
   live status JSON for one integer printer ID, or HTTP 404 (no
   query parameters).
@@ -1752,6 +1971,8 @@ Automatic refresh intervals and timeouts.
   timeout.
 - Server-side MQTT clients reconnect automatically with a
   1-to-60-second backoff.
+- Printer report diagnostics warn after 120 seconds without
+  telemetry; successful API fetches do not clear this warning.
 - History retention cleanup runs on startup and at most once
   per hour when new updates are recorded.
 
