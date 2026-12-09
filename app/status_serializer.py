@@ -21,6 +21,8 @@ SAFE_PRINTER_FIELDS = frozenset({
     "last_updated",
     "connection",
     "is_down",
+    "down_reason",
+    "down_since",
     "location",
     "snapshot",
     "snapshot_url",

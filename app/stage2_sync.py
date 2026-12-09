@@ -1,5 +1,6 @@
 """Read-only Stage 2 ingestion for the Drive print catalog and Asana plate tasks."""
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -9,6 +10,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from app.plate_matcher import normalize_plate_name
+
+logger = logging.getLogger("api.stage2")
 
 
 CATALOG_SCHEMA = """
@@ -52,6 +55,39 @@ def utc_now():
 class Stage2Store:
     def __init__(self, db_path):
         self.db_path = db_path
+        self._health_lock = threading.RLock()
+        self._sync_health = {
+            "drive": {"last_synced_at": None, "last_error": None, "count": 0},
+            "asana": {"last_synced_at": None, "last_error": None, "count": 0},
+        }
+
+    def record_sync_result(self, source, count=0, error=None):
+        with self._health_lock:
+            bucket = self._sync_health.setdefault(
+                source, {"last_synced_at": None, "last_error": None, "count": 0}
+            )
+            if error is None:
+                bucket["last_synced_at"] = utc_now()
+                bucket["last_error"] = None
+                bucket["count"] = int(count)
+            else:
+                bucket["last_error"] = str(error)
+
+    def sync_health(self):
+        with self._health_lock:
+            return {
+                "drive": {
+                    "configured": bool(os.environ.get("DRIVE_PRINT_DB_SHEET_ID")),
+                    **dict(self._sync_health["drive"]),
+                },
+                "asana": {
+                    "configured": bool(
+                        os.environ.get("ASANA_PROJECT_GID")
+                        and os.environ.get("ASANA_READ_PAT")
+                    ),
+                    **dict(self._sync_health["asana"]),
+                },
+            }
 
     def initialize(self):
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -145,12 +181,17 @@ def fetch_sheet_values(sheet_id, range_name):
         raise RuntimeError("DRIVE_PRINT_DB_SHEET_ID is not configured")
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
+    import google_auth_httplib2
+    import httplib2
 
     credentials = service_account.Credentials.from_service_account_file(
         credentials_file,
         scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"],
     )
-    service = build("sheets", "v4", credentials=credentials, cache_discovery=False)
+    authed_http = google_auth_httplib2.AuthorizedHttp(
+        credentials, http=httplib2.Http(timeout=20)
+    )
+    service = build("sheets", "v4", http=authed_http, cache_discovery=False)
     response = service.spreadsheets().values().get(
         spreadsheetId=sheet_id,
         range=range_name,
@@ -222,7 +263,7 @@ def fetch_asana_tasks(project_gid, read_pat):
     while True:
         params = {
             "project": project_gid,
-            "completed_since": "2020-01-01T00:00:00Z",
+            "completed_since": "now",
             "limit": 100,
             "opt_fields": "name,completed,due_on,permalink_url,custom_fields",
         }
@@ -297,14 +338,20 @@ def start_stage2_sync(store):
         while not stop_event.is_set():
             if os.environ.get("DRIVE_PRINT_DB_SHEET_ID"):
                 try:
-                    drive.sync_once()
+                    count = drive.sync_once()
+                    store.record_sync_result("drive", count=count)
                 except Exception as error:
-                    print(f"Drive print DB sync failed: {type(error).__name__}")
+                    err_name = type(error).__name__
+                    store.record_sync_result("drive", error=err_name)
+                    logger.warning("Drive print DB sync failed (%s)", err_name)
             if os.environ.get("ASANA_PROJECT_GID") and os.environ.get("ASANA_READ_PAT"):
                 try:
-                    asana.sync_once()
+                    count = asana.sync_once()
+                    store.record_sync_result("asana", count=count)
                 except Exception as error:
-                    print(f"Asana plate sync failed: {type(error).__name__}")
+                    err_name = type(error).__name__
+                    store.record_sync_result("asana", error=err_name)
+                    logger.warning("Asana plate sync failed (%s)", err_name)
             stop_event.wait(300)
 
     thread = threading.Thread(target=poll, name="stage2-read-sync", daemon=True)

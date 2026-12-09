@@ -21,7 +21,7 @@ class Snapshot:
 
 
 class SnapshotCache:
-    def __init__(self, max_bytes=32 * 1024 * 1024):
+    def __init__(self, max_bytes=12 * 1024 * 1024):
         self.max_bytes = max_bytes
         self._images = OrderedDict()
         self._errors = {}

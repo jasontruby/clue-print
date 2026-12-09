@@ -25,13 +25,16 @@ services:
       - PYTHONDONTWRITEBYTECODE=1
       - TZ=America/New_York
       - HISTORY_DB_PATH=/app/data/history.sqlite3
+      - MAINTENANCE_DB_PATH=/app/data/maintenance.sqlite3
+      - STAGE2_DB_PATH=/app/data/stage2_cache.sqlite3
+      - PHOTO_DB_PATH=/app/data/completion_photos.sqlite3
       - HISTORY_ACTIVE_SAMPLE_SECONDS=60
       - HISTORY_IDLE_SAMPLE_SECONDS=300
       - HISTORY_SAMPLE_RETENTION_DAYS=90
       - HISTORY_EVENT_RETENTION_DAYS=365
-      # Optional read-only Active/Down sheet, Stage 2 cache, and camera snapshot controls (disabled by default).
-      - ACTIVE_DOWN_SHEET_ID=${ACTIVE_DOWN_SHEET_ID:-}
-      - ACTIVE_DOWN_SHEET_RANGE=${ACTIVE_DOWN_SHEET_RANGE:-Active Down!A:Z}
+      # Optional read-only Stage 2 cache and camera snapshot controls (disabled by default).
+      - DRIVE_PRINT_DB_SHEET_ID=${DRIVE_PRINT_DB_SHEET_ID:-}
+      - DRIVE_PRINT_DB_RANGE=${DRIVE_PRINT_DB_RANGE:-Print DB!A:Z}
       - GOOGLE_APPLICATION_CREDENTIALS=${GOOGLE_APPLICATION_CREDENTIALS:-}
       - ASANA_PROJECT_GID=${ASANA_PROJECT_GID:-}
       - ASANA_READ_PAT=${ASANA_READ_PAT:-}

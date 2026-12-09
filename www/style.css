@@ -1656,6 +1656,53 @@ rect.run-band-offline {
     outline-style: dashed;
 }
 
+.maintenance-note {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    color: #ffd27a;
+    overflow-wrap: anywhere;
+}
+
+.printer-card-actions {
+    display: none;
+    justify-content: flex-end;
+    padding: 0 12px 10px;
+}
+
+body[data-admin-authenticated="true"] .printer-card-actions {
+    display: flex;
+}
+
+.card-maintenance-btn,
+.admin-maintenance-toggle {
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 6px;
+    padding: 4px 10px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+}
+
+.card-maintenance-btn:hover,
+.admin-maintenance-toggle:hover {
+    background: rgba(255, 255, 255, 0.25);
+}
+
+.schedule-sync-health {
+    margin: 0 0 10px;
+    font-size: 0.85rem;
+    opacity: 0.9;
+}
+
+.schedule-sync-health[data-state="error"] {
+    color: #ffb4b4;
+    font-weight: 600;
+}
+
 .printer-note {
     font-size: 0.85rem;
     color: #d3dae6;
@@ -1742,13 +1789,93 @@ rect.run-band-offline {
 }
 
 .admin-dialog {
-    width: min(420px, calc(100vw - 32px));
+    width: min(520px, calc(100vw - 32px));
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
     margin: auto;
     padding: 20px;
     border: 1px solid rgba(255, 255, 255, 0.3);
     border-radius: 12px;
     background: #17305d;
     color: #fff;
+}
+
+.admin-maintenance-section {
+    margin: 12px 0 14px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.admin-maintenance-section h3 {
+    margin-bottom: 6px;
+    font-size: 1rem;
+}
+
+.admin-maintenance-list {
+    display: grid;
+    gap: 6px;
+    max-height: 240px;
+    overflow-y: auto;
+    margin: 8px 0 10px;
+}
+
+.admin-maintenance-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.16);
+}
+
+.admin-maintenance-row.is-down {
+    border-style: dashed;
+    border-color: #ffd27a;
+}
+
+.admin-maintenance-info {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    font-size: 0.85rem;
+}
+
+.admin-maintenance-meta {
+    opacity: 0.85;
+    font-size: 0.78rem;
+    overflow-wrap: anywhere;
+}
+
+.admin-maintenance-log-wrap,
+.admin-password-section {
+    margin: 10px 0;
+}
+
+.admin-maintenance-log-wrap summary,
+.admin-password-section summary {
+    cursor: pointer;
+    font-size: 0.88rem;
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+
+.admin-maintenance-log {
+    list-style: none;
+    display: grid;
+    gap: 4px;
+    max-height: 150px;
+    overflow-y: auto;
+    font-size: 0.78rem;
+    opacity: 0.9;
+}
+
+.maintenance-form-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    margin-top: 6px;
 }
 
 .admin-dialog::backdrop {
