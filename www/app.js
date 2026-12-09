@@ -1,6 +1,8 @@
 "use strict";
 
 const STATUS_URL = "/api/status/printers";
+const FARM_SUMMARY_URL = "/api/farm/summary";
+const SCHEDULE_URL = "/api/schedule";
 const HISTORY_RUNS_URL = "/api/status/history/runs";
 const HISTORY_EVENTS_URL = "/api/status/history/events";
 const HISTORY_EXPORT_URL = "/api/status/history/export.csv";
@@ -32,6 +34,7 @@ const STATE_META = {
     printing: { label: "Printing", glyph: "▶", rank: 3 },
     finished: { label: "Finished", glyph: "✓", rank: 4 },
     idle: { label: "Idle", glyph: "–", rank: 5 },
+    hms_error: { label: "HMS Error", glyph: "!", rank: 0 },
 };
 const ATTENTION_STATES = ["error", "offline", "paused"];
 
@@ -47,6 +50,7 @@ const HISTORY_FILTER_FIELDS = {
 let historyPage = 1;
 let historyTotalPages = 1;
 let historyRequestId = 0;
+let scheduleInFlight = false;
 let appliedHistoryFilters = null;
 let printerOptionsSignature = "";
 
@@ -212,7 +216,7 @@ function createPrinterCard(printer) {
         ? "No report"
         : STATE_META[state].label;
     const card = document.createElement("article");
-    card.className = `camera-card printer-card is-${state}`;
+    card.className = `camera-card printer-card is-${state}${printer.is_down ? " is-down" : ""}`;
     card.dataset.printerCard = "";
     card.dataset.state = state;
     card.setAttribute("aria-label", `${name}: ${badgeLabel}`);
@@ -224,6 +228,18 @@ function createPrinterCard(printer) {
     title.textContent = name;
     title.title = name;
     header.append(title, makeStateBadge(state, badgeLabel));
+
+    const snapshot = document.createElement("figure");
+    snapshot.className = "printer-snapshot";
+    snapshot.dataset.snapshotPrinter = String(printer.id);
+    const image = document.createElement("img");
+    image.src = "assets/cursed-benchy.jpg";
+    image.alt = "Placeholder: a cursed Benchy on a build plate, not a camera capture";
+    image.width = 640;
+    image.height = 360;
+    const caption = document.createElement("figcaption");
+    snapshot.append(image, caption);
+    card.append(header, snapshot);
 
     const details = document.createElement("div");
     details.className = "printer-status";
@@ -252,7 +268,7 @@ function createPrinterCard(printer) {
         details.append(note);
     }
     if (state === "offline" || (connection && connection.code !== "reporting" && !printer.last_updated)) {
-        card.append(header, details);
+        card.append(details);
         return card;
     }
 
@@ -303,7 +319,7 @@ function createPrinterCard(printer) {
         details.append(slots);
     }
 
-    card.append(header, details);
+    card.append(details);
     return card;
 }
 
@@ -319,7 +335,9 @@ function renderGridMessage(text) {
 function updateSummary(printers) {
     const counts = Object.fromEntries(Object.keys(STATE_META).map((state) => [state, 0]));
     for (const printer of printers) {
-        counts[displayState(printer)] += 1;
+        if (!printer.is_down) {
+            counts[displayState(printer)] += 1;
+        }
     }
     const online = printers.length - counts.offline;
     const indicator = document.getElementById("status-indicator");
@@ -352,6 +370,13 @@ function updateSummary(printers) {
         chips.push(clear);
     }
     attention.replaceChildren(...chips);
+    const downCount = printers.filter((printer) => printer.is_down).length;
+    if (downCount) {
+        const downChip = document.createElement("span");
+        downChip.className = "farm-down-chip";
+        downChip.textContent = `${downCount} down`;
+        attention.append(downChip);
+    }
     fitGridToScreen();
 }
 
@@ -433,6 +458,24 @@ function renderFreshness() {
     }
 }
 
+async function refreshFarmSummary() {
+    try {
+        const summary = await fetchJson(FARM_SUMMARY_URL);
+        const target = document.getElementById("farm-finishing");
+        const items = Array.isArray(summary.finishing_next_hour)
+            ? summary.finishing_next_hour
+            : [];
+        target.textContent = items.length
+            ? `Finishing within 1 hour: ${items.map((item) =>
+                `${item.name} (${item.remaining_minutes} min)`
+            ).join(", ")}`
+            : "No printers finishing within 1 hour";
+    } catch {
+        document.getElementById("farm-finishing").textContent =
+            "Finishing list unavailable";
+    }
+}
+
 async function refreshStatus() {
     if (statusInFlight) {
         return;
@@ -463,7 +506,11 @@ async function refreshStatus() {
         }
         hasRenderedPrinters = true;
         lastPrinters = printers;
+        if (window.CameraSnapshots) {
+            window.CameraSnapshots.sync(printers);
+        }
         updateSummary(printers);
+        refreshFarmSummary();
         if (window.clueSounds) {
             window.clueSounds.notify(printers, displayState);
         }
@@ -1017,24 +1064,192 @@ function submitHistorySearch() {
     loadHistory();
 }
 
+function scheduleCell(row, value, options = {}) {
+    const cell = document.createElement("td");
+    if (options.status) {
+        const badge = document.createElement("span");
+        badge.className = "schedule-risk";
+        badge.dataset.status = String(value).toLowerCase();
+        badge.textContent = textOrEmpty(value);
+        cell.append(badge);
+    } else if (options.link) {
+        const link = safeAsanaLink(options.link);
+        if (link) {
+            const anchor = document.createElement("a");
+            anchor.href = link;
+            anchor.target = "_blank";
+            anchor.rel = "noopener noreferrer";
+            anchor.textContent = textOrEmpty(value);
+            cell.append(anchor);
+        } else {
+            cell.textContent = textOrEmpty(value);
+        }
+    } else {
+        cell.textContent = textOrEmpty(value);
+    }
+    if (options.numeric) {
+        cell.classList.add("schedule-number");
+    }
+    row.append(cell);
+    return cell;
+}
+
+function safeAsanaLink(value) {
+    try {
+        const url = new URL(value);
+        if (url.protocol === "https:" &&
+            (url.hostname === "asana.com" || url.hostname.endsWith(".asana.com"))) {
+            return url.href;
+        }
+    } catch {
+        // A task without a valid Asana link remains readable as plain text.
+    }
+    return "";
+}
+
+function formatScheduleDay(value) {
+    if (!value) {
+        return "—";
+    }
+    const day = new Date(`${value}T12:00:00`);
+    return Number.isNaN(day.getTime())
+        ? textOrEmpty(value)
+        : new Intl.DateTimeFormat(undefined, {
+            weekday: "short",
+            month: "short",
+            day: "numeric",
+        }).format(day);
+}
+
+function formatScheduleTime(value) {
+    if (!value) {
+        return "—";
+    }
+    const time = new Date(value);
+    return Number.isNaN(time.getTime())
+        ? "—"
+        : new Intl.DateTimeFormat(undefined, {
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+        }).format(time);
+}
+
+function renderScheduleRows(elementId, rows, renderRow) {
+    const body = document.getElementById(elementId);
+    body.replaceChildren();
+    for (const data of rows) {
+        const row = document.createElement("tr");
+        renderRow(row, data);
+        body.append(row);
+    }
+}
+
+function renderSchedule(data) {
+    renderScheduleRows("schedule-capacity", data.capacity, (row, item) => {
+        scheduleCell(row, formatScheduleDay(item.day));
+        scheduleCell(row, `${Number(item.available_hours).toFixed(1)} h`, { numeric: true });
+        scheduleCell(row, `${Number(item.scheduled_hours).toFixed(1)} h`, { numeric: true });
+        scheduleCell(row, `${Number(item.remaining_hours).toFixed(1)} h`, { numeric: true });
+    });
+    const weeklyCapacity = data.capacity.reduce(
+        (total, item) => total + (Number(item.available_hours) || 0),
+        0
+    );
+    document.getElementById("schedule-weekly-total").textContent =
+        `Next ${data.capacity.length} days: ` +
+        `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(weeklyCapacity)} ` +
+        "printer-hours available";
+
+    renderScheduleRows("schedule-risks", data.gate_risks, (row, item) => {
+        scheduleCell(row, formatScheduleDay(item.gate_due_on));
+        scheduleCell(row, item.status, { status: true });
+        scheduleCell(row, `${Number(item.unassigned_hours).toFixed(1)} h`, { numeric: true });
+        scheduleCell(row, `${Number(item.capacity_buffer_hours).toFixed(1)} h`, { numeric: true });
+        scheduleCell(row, item.late_plate_count, { numeric: true });
+    });
+    document.getElementById("schedule-no-risks").hidden = data.gate_risks.length > 0;
+
+    const queueRows = data.queues.flatMap((queue) =>
+        queue.tasks.map((task) => ({ queue, task }))
+    );
+    renderScheduleRows("schedule-queues", queueRows, (row, item) => {
+        scheduleCell(row, `${item.queue.printer_name} · ${item.queue.model}`);
+        scheduleCell(row, formatScheduleTime(item.task.start_at));
+        scheduleCell(row, formatScheduleTime(item.task.end_at));
+        scheduleCell(row, formatScheduleDay(item.task.gate_due_on));
+        scheduleCell(row, item.task.name, { link: item.task.permalink_url });
+    });
+    document.getElementById("schedule-no-queues").hidden = queueRows.length > 0;
+
+    renderScheduleRows("schedule-backlog", data.backlog, (row, item) => {
+        scheduleCell(row, item.name, { link: item.permalink_url });
+        scheduleCell(row, formatScheduleDay(item.gate_due_on));
+        scheduleCell(
+            row,
+            item.estimated_hours === null ? "—" : `${Number(item.estimated_hours).toFixed(1)} h`,
+            { numeric: true }
+        );
+        scheduleCell(row, item.blocked_reason);
+    });
+    document.getElementById("schedule-no-backlog").hidden = data.backlog.length > 0;
+}
+
+async function loadSchedule() {
+    if (scheduleInFlight) {
+        return;
+    }
+    scheduleInFlight = true;
+    const message = document.getElementById("schedule-message");
+    const refresh = document.getElementById("schedule-refresh");
+    refresh.disabled = true;
+    message.textContent = "Loading schedule estimate…";
+    try {
+        const data = await fetchJson(SCHEDULE_URL, HISTORY_TIMEOUT_MS);
+        if (!data || !Array.isArray(data.capacity) || !Array.isArray(data.queues) ||
+            !Array.isArray(data.gate_risks) || !Array.isArray(data.backlog)) {
+            throw new StatusError("the server sent a response the dashboard could not read");
+        }
+        renderSchedule(data);
+        document.getElementById("schedule-content").hidden = false;
+        const totals = data.totals || {};
+        message.textContent =
+            `${Number(totals.scheduled_tasks) || 0} scheduled · ` +
+            `${Number(totals.backlog_tasks) || 0} unassigned or unmatched · ` +
+            `${data.active_printer_count} printers counted for capacity. ` +
+            `Updated ${formatScheduleTime(data.generated_at)}.`;
+    } catch (error) {
+        message.textContent = `Schedule unavailable: ${error.message}. Retry the schedule refresh.`;
+    } finally {
+        scheduleInFlight = false;
+        refresh.disabled = false;
+    }
+}
+
 function setDashboardView(view) {
-    const showHistory = view === "history";
-    const liveTab = document.getElementById("live-tab");
-    const historyTab = document.getElementById("history-tab");
-    document.getElementById("live-view").hidden = showHistory;
-    document.getElementById("history-view").hidden = !showHistory;
-    document.getElementById("layout-controls").hidden = showHistory;
-    for (const [tab, selected] of [[liveTab, !showHistory], [historyTab, showHistory]]) {
+    const activeView = ["live", "schedule", "history"].includes(view) ? view : "live";
+    const showHistory = activeView === "history";
+    for (const name of ["live", "schedule", "history"]) {
+        const selected = name === activeView;
+        const tab = document.getElementById(`${name}-tab`);
+        document.getElementById(`${name}-view`).hidden = !selected;
         tab.classList.toggle("active", selected);
         tab.setAttribute("aria-selected", String(selected));
         tab.tabIndex = selected ? 0 : -1;
     }
+    document.getElementById("layout-controls").hidden = activeView !== "live";
     if (showHistory && appliedHistoryFilters === null) {
         submitHistorySearch();
     }
     if (showHistory) {
         refreshHealth();
+    } else if (activeView === "schedule") {
+        loadSchedule();
     } else {
+        if (window.CameraSnapshots) {
+            window.CameraSnapshots.sync(lastPrinters);
+        }
         fitGridToScreen();
     }
 }
@@ -1094,14 +1309,24 @@ for (const button of document.querySelectorAll(".layout-btn")) {
 document.getElementById("status-retry").addEventListener("click", refreshStatus);
 document.getElementById("live-tab").addEventListener("click", () => setDashboardView("live"));
 document.getElementById("history-tab").addEventListener("click", () => setDashboardView("history"));
+document.getElementById("schedule-tab").addEventListener("click", () => setDashboardView("schedule"));
+document.getElementById("schedule-refresh").addEventListener("click", loadSchedule);
 document.querySelector(".view-tabs").addEventListener("keydown", (event) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
         return;
     }
     event.preventDefault();
-    const toHistory = event.key === "ArrowRight" || event.key === "End";
-    setDashboardView(toHistory ? "history" : "live");
-    document.getElementById(toHistory ? "history-tab" : "live-tab").focus();
+    const views = ["live", "schedule", "history"];
+    const current = views.findIndex((view) =>
+        document.getElementById(`${view}-tab`).getAttribute("aria-selected") === "true"
+    );
+    const next = event.key === "Home"
+        ? 0
+        : event.key === "End"
+            ? views.length - 1
+            : (current + (event.key === "ArrowRight" ? 1 : -1) + views.length) % views.length;
+    setDashboardView(views[next]);
+    document.getElementById(`${views[next]}-tab`).focus();
 });
 document.getElementById("history-filters").addEventListener("submit", (event) => {
     event.preventDefault();

@@ -270,7 +270,7 @@ the sanitized status response in a browser:
   http://localhost:8080/api/status/printers
 
 From another computer on the trusted LAN, verify that the
-unpublished go2rtc port is not reachable. Replace <beelink-ip> with
+retired streaming-service port is not reachable. Replace <beelink-ip> with
 the Beelink address:
 
   Test-NetConnection <beelink-ip> -Port 1984
@@ -415,8 +415,8 @@ The release image contains three variants:
   linux/amd64    Standard 64-bit Intel/AMD computers.
 
 Docker automatically chooses the matching variant when it pulls
-the image. The pinned Debian and go2rtc base images provide ARM64
-and ARMv7 variants. ARMv6 is not built.
+the image. The Debian base image provides ARM64 and ARMv7 variants.
+ARMv6 is not built. Unused go2rtc packaging has been removed.
 
 Recommended Raspberry Pi models for a full-farm deployment:
 
@@ -654,9 +654,10 @@ HOW THE ARM IMAGE IS PUBLISHED
 
 The application code is Python, so it does not need a separate
 ARM-only source-code compilation. The Docker release builds
-architecture-specific layers and includes the matching go2rtc
-binary for each target. On every pull request, CI builds ARM64
-and ARMv7 images without publishing them. When a maintainer pushes
+architecture-specific layers and installs ffmpeg for optional
+direct RTSPS snapshots; no go2rtc binary is bundled. On every pull
+request, CI builds ARM64 and ARMv7 images without publishing them.
+When a maintainer pushes
 a new version tag beginning with "v", the release workflow builds
 and publishes AMD64, ARM64, and ARMv7 variants to GHCR.
 
@@ -872,16 +873,17 @@ OPEN AND SEARCH HISTORY
    the trusted farm network. Replace the example address with the
    Beelink or Pi's reserved IP address.
 
-2. Select the History tab. Choose a printer, outcome, date range,
-   or part of a job name, then select Search. Dates are interpreted
+2. Select the History tab. Review the recent events at the top.
+   Then choose a printer, outcome, date range, or part of a job
+   name, and select Search. Dates are interpreted
    as UTC. Leave a filter blank to include all values for it. If
    you change a filter, the dashboard shows "Filters changed" until
    you select Search again. Select Clear filters to return to all
    history.
 
 3. Use Previous and Next below the print-run table to move through
-   result pages. The dashboard shows recent printer events below
-   the runs.
+   result pages. Recent events appear above the search filters and
+   show the latest matching activity.
 
 4. The line under "Print history" shows whether history is
    being saved. Green means recording. Amber means history is
@@ -1283,21 +1285,35 @@ note that the dashboard retries every 5 seconds. Select Retry
 now to request a fresh update immediately; the button is
 disabled while a request is already running.
 
-Live status vs. History tabs. Select Live status to
-view the printer grid or History to search past jobs and
-events. Switching to History hides the Card size
-control, loads history on the first visit, and checks history
-recording health. When focus is on the tabs, press `ArrowRight`
-or `End` to open History, and `ArrowLeft` or `Home` to
-return to Live status.
+Live status, Schedule, and History tabs. Select Live status to
+view the printer grid, Schedule for a read-only estimate of plate
+queues and farm capacity, or History to search past jobs and
+events. Schedule loads the latest cached plate tasks when opened
+and can be refreshed with its button. It shows daily capacity,
+the total printer-hours available over the next seven days,
+gate risk, assigned printer queues, and unassigned or unmatched
+plates. Switching away from Live status hides the Card size
+control. When focus is on the tabs, press `ArrowLeft`,
+`ArrowRight`, `Home`, or `End` to move between Live status,
+Schedule, and History.
+
+Camera snapshots and completion photos. Every printer card
+includes a 640x360 preview frame. When `ENABLE_CAMERA_SNAPSHOTS`
+is `false` (default), or before a real capture exists, the card
+shows the cursed Benchy placeholder (`www/assets/cursed-benchy.jpg`).
+When enabled (`true`), the sequential worker captures one direct
+TLS (P1S) or RTSPS/ffmpeg frame at a time with bounded timeouts
+and RAM-only live caching. Finished tiles show only the first
+successful capture for that recorded print run (persisted in
+SQLite table `print_completion_snapshots`, retained 30 days /
+latest 50 per printer) and never substitute a running image.
 
 Card size control. Visible on the Live status tab,
 Card size offers three layouts:
 
-- Fit to screen (default): sizes rows so 30 tiles fill one
-  TV screen (6 columns by 5 rows on a 1080p or 4K TV). Fleets
-  larger than 30 scroll down to the remaining tiles. Rows grow
-  instead of hiding details on short screens, and narrow
+- Fit to screen (default): starts with 6 columns and 5 rows on
+  a 1080p or 4K TV. Rows grow to keep images and status readable;
+  previews or larger fleets can require scrolling. Narrow
   screens fall back to ordinary scrolling cards.
 - 4 per row: shows four larger cards per row.
 - 2 per row: shows two large cards per row.
@@ -1305,7 +1321,7 @@ Card size offers three layouts:
 The choice is saved in that browser's local storage on that
 screen, so reloads keep the selected layout.
 
-Color scheme. The footer on both tabs
+Color scheme. The footer on all dashboard tabs
 holds a Color scheme menu. Default is the original dashboard
 look and is always the starting scheme. The other choices copy
 the agy terminal color schemes:
@@ -1342,6 +1358,12 @@ click after each reload, or start the browser with
 `--autoplay-policy=no-user-gesture-required`. The sound files
 are `www/assets/sounds/bell.mp3` and `cheer.mp3`. Rebuild them
 with `python scripts/generate_sounds.py`.
+
+Antigravity cursor. Next to Sound alerts is an Antigravity cursor
+checkbox that toggles the low-CPU 30 FPS particle ring background
+(`www/antigravity-cursor.js`). The preference is stored locally in
+the browser, pauses when the tab is hidden, and renders statically
+when reduced motion is requested.
 
 Admin sign-in. The footer Admin button opens a password-only
 dialog. There is no user name field. Signing in lets an operator
@@ -1427,10 +1449,13 @@ screen:
   Use Previous and Next to move between pages. If older
   records expire while paging, the view jumps to the last valid
   page.
-- Recent events table: Appears below the runs table and
-  shows the 20 most recent matching lifecycle events with
-  `Time (UTC)`, `Printer`, `Event`, `State`, `Job`, and
-  `Progress`.
+- Recent events table: Appears at the top of the History view,
+  above the search filters, and shows the 20 most recent matching
+  lifecycle events with `Time (UTC)`, `Printer`, `Event`, `State`,
+  `Job`, and `Progress`.
+- CSV export controls: Appear between Recent events and the search
+  filters. Links remain disabled until a search completes and
+  reflect the last searched filters.
 
 Per-run "View timeline" window. Select View timeline on
 any print run row to open a modal dialog showing that job's
@@ -1840,6 +1865,29 @@ by the Python code and their defaults:
 - `HISTORY_SAMPLE_RETENTION_DAYS` (default `90`): days to keep
   detailed telemetry samples before automatic cleanup
   (minimum `1`).
+- `ACTIVE_DOWN_SHEET_ID` (default unset): read-only Google Sheet
+  spreadsheet ID for Active/Down status polling every 5 minutes.
+- `ACTIVE_DOWN_SHEET_RANGE` (default `Active Down!A:Z`): sheet
+  tab and range used for Active/Down status.
+- `DRIVE_PRINT_DB_SHEET_ID` (default unset): read-only Google
+  Sheet spreadsheet ID for the Drive Print DB cache.
+- `DRIVE_PRINT_DB_RANGE` (default `Print DB!A:Z`): sheet tab and
+  range used for the Drive Print DB cache.
+- `ASANA_PROJECT_GID` (default unset): Asana project containing
+  plate tasks. Used only for read-only ingestion.
+- `ASANA_READ_PAT` (default unset): read-only Asana personal
+  access token. Keep it separate from any future write token.
+- `GOOGLE_APPLICATION_CREDENTIALS` (default unset): host-provided
+  service-account JSON path for read-only Google Sheet access.
+- `ASANA_WRITE_PAT` (default unset): write-capable token kept
+  separate from `ASANA_READ_PAT`; no write route is enabled unless
+  explicitly implemented and approved.
+- `ENABLE_ASANA_WRITES` (default `false`): must remain false unless
+  a human-approved completion write flow is enabled.
+- `ENABLE_CAMERA_SNAPSHOTS` (default `false`): starts the sequential
+  camera worker only when `true`; other values fail startup.
+  Completion photos persist once per recorded run in the history DB;
+  live snapshots remain RAM-only.
 - `HISTORY_EVENT_RETENTION_DAYS` (default `365`): days to keep
   lifecycle events and finished print-run summaries before
   automatic cleanup (minimum `1`).
@@ -1896,8 +1944,9 @@ rules enforce this design:
 - SEC-03: All `/api/config/*` routes, `settings.html`,
   `setup.html`, `POST /api/status/reconnect`, and
   `/api/status/mqtt-test/<id>` are removed or disabled.
-- SEC-04: `go2rtc` port `1984` is not published to the host
-  and `/api/` is not proxied.
+- SEC-04: unused `go2rtc` binary and configuration are removed.
+  Port `1984` remains unpublished and retired streaming API paths
+  remain blocked. Optional camera snapshots use direct TLS/ffmpeg.
 - SEC-05: Printer definitions come only from the mounted
   read-only host file.
 
@@ -1917,6 +1966,17 @@ LOCAL ADMIN PASSWORD and cannot change printers:
 - `GET /api/status/printers/<printer_id>`: returns sanitized
   live status JSON for one integer printer ID, or HTTP 404 (no
   query parameters).
+- `GET /api/printers?group_by=model|location`: returns printer
+  tiles grouped and stably sorted by model or location.
+- `GET /api/printers/<printer_id>/snapshot.jpg`: cached
+  640x360 JPEG with ETag/304, age, and stale response headers.
+  Disabled, unknown, or missing captures return HTTP 404.
+- `GET /api/farm/summary`: returns Down-excluded printing, idle,
+  offline, and error counts plus a sorted list of prints expected
+  to finish within the next hour.
+- `GET /api/schedule`: returns a read-only estimate from cached
+  Asana tasks, the Drive print catalog, configured printers, and
+  live MQTT state (`days` 1–14, default 7).
 - `GET /api/status/history/health`: returns history writer
   availability, queue size, last recorded/cleanup times, and
   retention days; returns HTTP 503 when unavailable (no query

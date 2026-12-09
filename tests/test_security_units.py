@@ -257,3 +257,19 @@ def test_security_audit_child_log_shell_command_handles_present_and_missing_glob
     )
     assert missing.returncode == 0
     assert missing.stdout == ""
+
+
+def test_security_audit_go2rtc_absent_check():
+    assert (
+        security_audit.check_go2rtc_absent(
+            container_name="clue-print",
+            run_cmd=lambda cmd, **_kw: _completed(cmd, returncode=0),
+        )
+        == []
+    )
+    failures = security_audit.check_go2rtc_absent(
+        container_name="clue-print",
+        run_cmd=lambda cmd, **_kw: _completed(cmd, returncode=1),
+    )
+    assert len(failures) == 1
+    assert "SEC-04" in failures[0]

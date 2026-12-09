@@ -85,11 +85,38 @@ def check_blocked_paths(base_url=BASE_URL, opener=None):
 
 
 def check_go2rtc_port_closed(host="127.0.0.1", port=1984):
-    """Verify SEC-04: host port 1984 (go2rtc) is not open."""
+    """Verify SEC-04: retired go2rtc host port 1984 is not open."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(1.0)
         if s.connect_ex((host, port)) == 0:
-            return ["SEC-04: Host port 1984 (go2rtc) is open"]
+            return ["SEC-04: Retired go2rtc host port 1984 is open"]
+    return []
+
+
+def check_go2rtc_absent(container_name=CONTAINER_NAME, run_cmd=None):
+    """Verify SEC-04: unused go2rtc binary and config are absent from the container."""
+    runner = run_cmd or subprocess.run
+    try:
+        result = runner(
+            [
+                "docker",
+                "exec",
+                container_name,
+                "sh",
+                "-c",
+                "! command -v go2rtc >/dev/null 2>&1 && test ! -e /app/go2rtc.yaml",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return [
+            f"SEC-04: Could not confirm unused go2rtc artifacts are absent "
+            f"({type(exc).__name__})"
+        ]
+    if result.returncode != 0:
+        return ["SEC-04: Could not confirm unused go2rtc artifacts are absent"]
     return []
 
 
@@ -279,6 +306,9 @@ def run_audit(
     failures = []
     failures.extend(check_blocked_paths(base_url=base_url, opener=opener))
     failures.extend(check_go2rtc_port_closed())
+    failures.extend(
+        check_go2rtc_absent(container_name=container_name, run_cmd=run_cmd)
+    )
     failures.extend(
         check_non_root_user(container_name=container_name, run_cmd=run_cmd)
     )

@@ -8,9 +8,10 @@
     <link rel="icon" href="assets/favicon.ico" sizes="48x48">
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=camera-1">
     <link rel="stylesheet" href="schemes.css">
     <script src="scheme.js"></script>
+    <script src="antigravity-cursor.js?v=3" defer></script>
 </head>
 <body>
     <div class="container">
@@ -22,12 +23,17 @@
                     <span id="status-text">Connecting to printers…</span>
                 </p>
                 <p class="farm-attention" id="farm-attention" aria-label="Printers needing attention"></p>
+                <p class="farm-finishing" id="farm-finishing" aria-label="Printers finishing in the next hour"></p>
                 <p class="farm-updated" id="status-updated">Waiting for the first status report</p>
             </div>
             <div class="view-tabs" role="tablist" aria-label="Dashboard views">
                 <button type="button" class="view-tab active" id="live-tab" role="tab"
                         aria-selected="true" aria-controls="live-view">
                     Live status
+                </button>
+                <button type="button" class="view-tab" id="schedule-tab" role="tab"
+                        aria-selected="false" aria-controls="schedule-view" tabindex="-1">
+                    Schedule
                 </button>
                 <button type="button" class="view-tab" id="history-tab" role="tab"
                         aria-selected="false" aria-controls="history-view" tabindex="-1">
@@ -54,12 +60,126 @@
             </div>
         </section>
 
+        <section id="schedule-view" role="tabpanel" aria-labelledby="schedule-tab" hidden>
+            <div class="schedule-heading">
+                <div>
+                    <h2 class="history-heading">Production schedule</h2>
+                    <p class="schedule-intro">Read-only estimate from cached plate tasks and live printer status.</p>
+                </div>
+                <button type="button" class="history-search-button" id="schedule-refresh">Refresh schedule</button>
+            </div>
+            <p class="history-message" id="schedule-message" role="status" aria-live="polite">
+                Open Schedule to load the latest estimate.
+            </p>
+            <div id="schedule-content" hidden>
+                <section class="schedule-section" aria-labelledby="schedule-capacity-heading">
+                    <h3 class="history-subheading" id="schedule-capacity-heading">Capacity by day</h3>
+                    <p class="schedule-weekly-total" id="schedule-weekly-total"></p>
+                    <div class="history-table-wrap">
+                        <table class="history-table schedule-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Day</th>
+                                    <th scope="col">Available</th>
+                                    <th scope="col">Scheduled</th>
+                                    <th scope="col">Remaining</th>
+                                </tr>
+                            </thead>
+                            <tbody id="schedule-capacity"></tbody>
+                        </table>
+                    </div>
+                </section>
+                <section class="schedule-section" aria-labelledby="schedule-risk-heading">
+                    <h3 class="history-subheading" id="schedule-risk-heading">Gate risk</h3>
+                    <div class="history-table-wrap">
+                        <table class="history-table schedule-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Gate date</th>
+                                    <th scope="col">Status</th>
+                                    <th scope="col">Unassigned hours through gate</th>
+                                    <th scope="col">Capacity buffer</th>
+                                    <th scope="col">Late assigned plates</th>
+                                </tr>
+                            </thead>
+                            <tbody id="schedule-risks"></tbody>
+                        </table>
+                    </div>
+                    <p class="schedule-empty" id="schedule-no-risks" hidden>No open plate tasks have a gate date.</p>
+                </section>
+                <section class="schedule-section" aria-labelledby="schedule-queues-heading">
+                    <h3 class="history-subheading" id="schedule-queues-heading">Assigned printer queues</h3>
+                    <div class="history-table-wrap">
+                        <table class="history-table schedule-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Printer</th>
+                                    <th scope="col">Starts</th>
+                                    <th scope="col">Ends</th>
+                                    <th scope="col">Gate date</th>
+                                    <th scope="col">Plate</th>
+                                </tr>
+                            </thead>
+                            <tbody id="schedule-queues"></tbody>
+                        </table>
+                    </div>
+                    <p class="schedule-empty" id="schedule-no-queues" hidden>No matched tasks are assigned to active printers.</p>
+                </section>
+                <section class="schedule-section" aria-labelledby="schedule-backlog-heading">
+                    <h3 class="history-subheading" id="schedule-backlog-heading">Unassigned and unmatched</h3>
+                    <div class="history-table-wrap">
+                        <table class="history-table schedule-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Plate</th>
+                                    <th scope="col">Gate date</th>
+                                    <th scope="col">Estimated hours</th>
+                                    <th scope="col">Why it is here</th>
+                                </tr>
+                            </thead>
+                            <tbody id="schedule-backlog"></tbody>
+                        </table>
+                    </div>
+                    <p class="schedule-empty" id="schedule-no-backlog" hidden>No unassigned or unmatched work.</p>
+                </section>
+            </div>
+        </section>
+
         <section id="history-view" role="tabpanel" aria-labelledby="history-tab" hidden>
             <h2 class="history-heading">Print history</h2>
             <p class="history-health" id="history-health" data-health="unknown">
                 <span class="history-health-dot" aria-hidden="true"></span>
                 <span id="history-health-text">Checking whether history is recording…</span>
             </p>
+            <h3 class="history-subheading">Recent events</h3>
+            <div class="history-table-wrap">
+                <table class="history-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Time (UTC)</th>
+                            <th scope="col">Printer</th>
+                            <th scope="col">Event</th>
+                            <th scope="col">State</th>
+                            <th scope="col">Job</th>
+                            <th scope="col">Progress</th>
+                        </tr>
+                    </thead>
+                    <tbody id="history-events"></tbody>
+                </table>
+            </div>
+            <div class="history-export-actions" role="group" aria-labelledby="history-export-note">
+                <a id="history-export-runs" class="history-export-button"
+                   href="/api/status/history/export.csv?kind=runs">
+                    Export print runs CSV
+                </a>
+                <a id="history-export-events" class="history-export-button"
+                   href="/api/status/history/export.csv?kind=events">
+                    Export events CSV
+                </a>
+                <span id="history-export-note">
+                    Exports contain every record matching the results shown below, up to 10,000 rows.
+                </span>
+            </div>
             <form class="history-filters" id="history-filters" novalidate>
                 <label>
                     Printer
@@ -113,19 +233,6 @@
                     Filters changed. Select Search to update the results and exports.
                 </p>
             </form>
-            <div class="history-export-actions" role="group" aria-labelledby="history-export-note">
-                <a id="history-export-runs" class="history-export-button"
-                   href="/api/status/history/export.csv?kind=runs">
-                    Export print runs CSV
-                </a>
-                <a id="history-export-events" class="history-export-button"
-                   href="/api/status/history/export.csv?kind=events">
-                    Export events CSV
-                </a>
-                <span id="history-export-note">
-                    Exports contain every record matching the results shown below, up to 10,000 rows.
-                </span>
-            </div>
             <p id="history-message" class="history-message" role="status">
                 Loading history…
             </p>
@@ -149,22 +256,6 @@
                 <button type="button" id="history-previous" disabled>Previous</button>
                 <span id="history-page"></span>
                 <button type="button" id="history-next" disabled>Next</button>
-            </div>
-            <h3 class="history-subheading">Recent events</h3>
-            <div class="history-table-wrap">
-                <table class="history-table">
-                    <thead>
-                        <tr>
-                            <th scope="col">Time (UTC)</th>
-                            <th scope="col">Printer</th>
-                            <th scope="col">Event</th>
-                            <th scope="col">State</th>
-                            <th scope="col">Job</th>
-                            <th scope="col">Progress</th>
-                        </tr>
-                    </thead>
-                    <tbody id="history-events"></tbody>
-                </table>
             </div>
         </section>
         </main>
@@ -231,6 +322,10 @@
                     <input type="checkbox" id="sound-alerts">
                     Sound alerts
                 </label>
+                <label class="sound-toggle" for="antigravity-cursor">
+                    <input type="checkbox" id="antigravity-cursor" checked>
+                    Antigravity cursor
+                </label>
                 <button type="button" class="admin-open" id="admin-open">Admin</button>
             </div>
         </footer>
@@ -276,7 +371,8 @@
     </div>
 
     <script src="sounds.js"></script>
-    <script src="app.js"></script>
+    <script src="snapshots.js?v=2"></script>
+    <script src="app.js?v=camera-1"></script>
     <script src="admin.js"></script>
 </body>
 </html>

@@ -52,10 +52,11 @@ jobs:
             echo "FAIL (SEC-03): config-api is enabled in supervisord.conf"
             exit 1
           fi
-          grep -q '127.0.0.1:1984' go2rtc.yaml || {
-            echo "FAIL (SEC-04): go2rtc API must bind to container loopback"
+          if [ -e go2rtc.yaml ] || grep -qi go2rtc Dockerfile || \
+            grep -q '^\[program:go2rtc\]' supervisord.conf; then
+            echo "FAIL (SEC-04): Unused go2rtc binary/configuration must remain removed"
             exit 1
-          }
+          fi
           grep -q 'MAX_PRINTERS=unlimited' docker-compose.yml || {
             echo "FAIL (OPS-01): MAX_PRINTERS=unlimited missing from docker-compose.yml"
             exit 1
@@ -139,7 +140,7 @@ jobs:
               r"|^\s*-\s*[\"']?990[\"']?\s*$"
               r")"
           )
-          for cfg in ("Dockerfile", "docker-compose.yml", "nginx.conf", "supervisord.conf", "go2rtc.yaml"):
+          for cfg in ("Dockerfile", "docker-compose.yml", "nginx.conf", "supervisord.conf"):
               for lineno, raw in enumerate(pathlib.Path(cfg).read_text(encoding="utf-8").splitlines(), start=1):
                   code = re.sub(r"(^|\s)#.*$", "", raw)
                   if port_990_re.search(code):
@@ -215,6 +216,7 @@ jobs:
         run: |
           pytest tests/ -m "not e2e" -v
           node --test tests/test_printer_cards.cjs
+          node --test tests/test_snapshots_ui.cjs
 
   container-audit-e2e:
     name: Gate 3 - Container Security Audit & 1080p Kiosk E2E
