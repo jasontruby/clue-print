@@ -71,7 +71,7 @@ Restart Docker Desktop, then run the read-only host pre-flight check (makes no c
 .\scripts\check_beelink_preflight.ps1
 ```
 
-For full Beelink launch sign-offs and soak verification, see [docs/LAUNCH_RUNBOOK.md](docs/LAUNCH_RUNBOOK.md).
+For full Beelink launch sign-offs and soak verification, see [docs/LAUNCH_RUNBOOK.md](docs/LAUNCH_RUNBOOK.md). For an overview of Clue-Print's data structures, SQLite stores, and system interactions, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
