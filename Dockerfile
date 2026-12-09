@@ -21,9 +21,17 @@ ENV PYTHONDONTWRITEBYTECODE=1
 # Set working directory
 WORKDIR /app
 
-# Install Python dependencies for the status API
+# Install Python dependencies for the status API (install jpeg/zlib headers during build
+# so Pillow compiles cleanly on architectures without prebuilt PyPI wheels such as linux/arm/v7,
+# then purge build headers while retaining the runtime libjpeg shared library).
 COPY api/requirements.txt /app/api/requirements.txt
-RUN pip3 install --no-cache-dir --break-system-packages -r /app/api/requirements.txt
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libjpeg62-turbo \
+    libjpeg62-turbo-dev \
+    zlib1g-dev \
+    && pip3 install --no-cache-dir --break-system-packages -r /app/api/requirements.txt \
+    && apt-get purge -y --auto-remove libjpeg62-turbo-dev zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 # Copy the read-only status service, hardened helpers, dashboard, and runtime config.
 # Application files stay owned by root:root so the runtime user cannot modify code or config.
