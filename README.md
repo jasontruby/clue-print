@@ -96,6 +96,18 @@ Move into the project folder:
 
   Set-Location C:\clue-print
 
+On the 8 GB Beelink MINI S12, copy the included WSL 2 memory-cap
+template before starting Docker workloads so WSL 2 leaves enough
+RAM for Windows and the local 1080p shop-TV browser:
+
+  Copy-Item .\config\beelink-mini-s12.wslconfig.example "$env:USERPROFILE\.wslconfig"
+  wsl --shutdown
+
+Then restart Docker Desktop and run the read-only host pre-flight
+check (it makes no changes and never prints printer credentials):
+
+  .\scripts\check_beelink_preflight.ps1
+
 The Docker Compose file can build the image from the project files
 or pull the published multi-architecture image from GitHub
 Container Registry. The Windows steps below build locally. For a
@@ -1592,6 +1604,15 @@ control to `NT AUTHORITY\SYSTEM` (CONSTRAINTS SEC-05). Both
 parameters default to the values shown:
 
      .\scripts\lock_config_acl.ps1 -ConfigPath "C:\clue-print\config\printers.json" -ServiceAccount "clue-print-dashboard"
+
+Run read-only Beelink MINI S12 host pre-flight check (dashboard
+host, Windows PowerShell). Inspects OS, CPU/RAM/disk headroom,
+WSL 2 `.wslconfig` memory cap, Docker engine, AC sleep/hibernate
+settings (OPS-04), network interfaces (NET-02), and `printers.json`
+JSON/NTFS ACL status (SEC-05) without changing anything or printing
+credentials:
+
+     .\scripts\check_beelink_preflight.ps1
 
 Validate printer config JSON (dashboard host). Checks
 syntax without verifying printer credentials.

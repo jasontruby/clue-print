@@ -1,0 +1,22 @@
+# Recommended WSL 2 memory-cap template for the Beelink MINI S12 (Intel N95, 8 GB DDR4).
+#
+# Why: By default, WSL 2 can claim up to 50% of host RAM (4 GB+) and hold onto page cache,
+# leaving tight headroom on an 8 GB host running Windows, Docker Desktop, Clue-Print, and a
+# local 1080p shop-TV browser. Capping WSL 2 to 3 GB leaves ~5 GB for Windows and Chromium
+# while giving the lightweight Clue-Print container (nginx + Waitress + SQLite) ample room.
+#
+# Install on the Beelink (PowerShell, signed in as clue-print-dashboard):
+#   Copy-Item .\config\beelink-mini-s12.wslconfig.example "$env:USERPROFILE\.wslconfig"
+#   wsl --shutdown
+# Then restart Docker Desktop and verify with `docker info`.
+#
+# If you upgrade the Beelink to 16 GB RAM, you may increase `memory` to 4GB-6GB.
+
+[wsl2]
+memory=3GB
+processors=2
+swap=2GB
+localhostForwarding=true
+
+[experimental]
+autoMemoryReclaim=gradual
