@@ -8,8 +8,8 @@
     <link rel="icon" href="assets/favicon.ico" sizes="48x48">
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-    <link rel="stylesheet" href="style.css?v=camera-1">
-    <link rel="stylesheet" href="schemes.css">
+    <link rel="stylesheet" href="style.css?v=perf-1">
+    <link rel="stylesheet" href="schemes.css?v=perf-1">
     <script src="scheme.js"></script>
     <script src="antigravity-cursor.js?v=3" defer></script>
 </head>
@@ -40,6 +40,21 @@
                     History
                 </button>
             </div>
+            <div class="sort-controls" id="sort-controls">
+                <label class="sort-label" for="printer-sort">Sort
+                    <select id="printer-sort" class="sort-select" aria-label="Sort printers by">
+                        <option value="default">Default order</option>
+                        <option value="custom">Custom order (drag)</option>
+                        <option value="attention">Needs attention first</option>
+                        <option value="printing">Printing first</option>
+                        <option value="finishing">Finishing soonest</option>
+                        <option value="idle">Idle &amp; finished first</option>
+                        <option value="down">Down first</option>
+                        <option value="name">Name (A–Z)</option>
+                        <option value="model">Model, then name</option>
+                    </select>
+                </label>
+            </div>
             <div class="layout-controls" id="layout-controls" role="group" aria-labelledby="layout-label">
                 <span class="layout-label" id="layout-label">Card size</span>
                 <button type="button" class="layout-btn" data-layout="auto" aria-pressed="false">Fit to screen</button>
@@ -55,6 +70,10 @@
 
         <main>
         <section id="live-view" role="tabpanel" aria-labelledby="live-tab">
+            <div class="custom-sort-bar" id="custom-sort-bar" hidden>
+                <span class="custom-sort-hint">Custom order — drag cards to rearrange (press &amp; hold briefly on touch screens). Saved locally in this browser.</span>
+                <button type="button" class="custom-sort-reset" id="custom-sort-reset">Reset order</button>
+            </div>
             <div class="grid-container" id="printers-grid" aria-busy="true">
                 <p class="grid-message">Loading printer status…</p>
             </div>
@@ -404,7 +423,7 @@
 
     <script src="sounds.js"></script>
     <script src="snapshots.js?v=2"></script>
-    <script src="app.js?v=camera-1"></script>
-    <script src="admin.js"></script>
+    <script src="app.js?v=perf-1"></script>
+    <script src="admin.js?v=perf-1"></script>
 </body>
 </html>

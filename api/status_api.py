@@ -2,6 +2,7 @@
 """Read-only status API hub for the Clue-Print Bambu farm dashboard."""
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import logging
 import os
@@ -10,9 +11,10 @@ import sqlite3
 import ssl
 import sys
 from threading import RLock, Thread
+import time
 
 import paho.mqtt.client as mqtt
-from flask import Flask, jsonify
+from flask import Flask, Response, jsonify, request
 from waitress import serve
 
 from app.admin_http import register_admin_routes
@@ -36,10 +38,14 @@ CONFIG_FILE = "/app/config/printers.json"
 SERVER_HOST = "127.0.0.1"
 SERVER_PORT = 5001
 SERVER_THREADS = 8
+STATUS_CACHE_TTL_SECONDS = 1.5
 printer_configs = []
 printer_status = {}
 mqtt_clients = {}
 status_lock = RLock()
+_history_gate = {}
+_status_cache_version = 0
+_status_response_cache = {"key": None, "body": b"", "etag": "", "built_at": 0.0}
 history_store = None
 maintenance_store = None
 stage2_store = None
@@ -212,7 +218,54 @@ def on_subscribe(client, userdata, mid, granted_qos):
             current["connection_code"] = "waiting_report"
 
 
+def _should_enqueue_history_locked(printer_id, telemetry, now_mono=None):
+    """Gate high-frequency MQTT packets so unchanged telemetry does not churn SQLite."""
+    now = time.monotonic() if now_mono is None else now_mono
+    state = str(telemetry.get("print_status") or "").upper()
+    active = state in ("RUNNING", "PAUSE")
+    progress = telemetry.get("print_progress")
+    try:
+        progress_key = round(float(progress), 1) if progress is not None else None
+    except (TypeError, ValueError):
+        progress_key = None
+    signature = (
+        bool(telemetry.get("connected", False)),
+        state,
+        str(telemetry.get("print_file") or ""),
+        bool(telemetry.get("hms_error", False)),
+        progress_key,
+    )
+    previous = _history_gate.get(printer_id)
+    if previous is None:
+        _history_gate[printer_id] = (signature, now)
+        return True
+    prev_sig, last_sent = previous
+    if signature != prev_sig:
+        _history_gate[printer_id] = (signature, now)
+        return True
+    default_interval = 60 if active else 300
+    raw_interval = (
+        getattr(
+            history_store,
+            "active_sample_seconds" if active else "idle_sample_seconds",
+            default_interval,
+        )
+        if history_store is not None
+        else default_interval
+    )
+    interval = (
+        raw_interval
+        if isinstance(raw_interval, (int, float)) and not isinstance(raw_interval, bool)
+        else default_interval
+    )
+    if now - last_sent >= max(1, interval):
+        _history_gate[printer_id] = (signature, now)
+        return True
+    return False
+
+
 def on_message(client, userdata, message):
+    global _status_cache_version
     printer_id = userdata["printer_id"]
     status = parse_bambu_status(message.payload)
     if status is None:
@@ -246,10 +299,14 @@ def on_message(client, userdata, message):
                 current["print_status"] = status["print_status"]
         if status["ams"]:
             current["ams"] = status["ams"]
-    record_history(printer_id)
+        _status_cache_version += 1
+        should_record = _should_enqueue_history_locked(printer_id, current)
+    if should_record:
+        record_history(printer_id)
 
 
 def on_disconnect(client, userdata, result_code):
+    global _status_cache_version
     printer_id = userdata["printer_id"]
     with status_lock:
         if printer_id in printer_status:
@@ -259,6 +316,8 @@ def on_disconnect(client, userdata, result_code):
                 "authentication_failed", "broker_rejected",
             ):
                 printer_status[printer_id]["connection_code"] = "disconnected"
+            _history_gate.pop(printer_id, None)
+        _status_cache_version += 1
     record_history(printer_id)
 
 
@@ -416,7 +475,7 @@ def connect_configured_printers():
         connect_printer_mqtt(printer)
 
 
-def _dashboard_status(printer, include_snapshot=True):
+def _dashboard_status(printer, include_snapshot=True, maint_snapshot=None):
     printer_id = printer["id"]
     with status_lock:
         telemetry = dict(printer_status.get(printer_id, {}))
@@ -447,11 +506,14 @@ def _dashboard_status(printer, include_snapshot=True):
     if last_updated and remaining:
         eta = (last_updated + timedelta(minutes=remaining)).isoformat()
 
-    maint = (
-        maintenance_store.get(printer_id)
-        if maintenance_store is not None
-        else {"is_down": False, "reason": "", "updated_at": None}
-    )
+    if maint_snapshot is not None:
+        maint = maint_snapshot.get(
+            printer_id, {"is_down": False, "reason": "", "updated_at": None}
+        )
+    elif maintenance_store is not None:
+        maint = maintenance_store.get(printer_id)
+    else:
+        maint = {"is_down": False, "reason": "", "updated_at": None}
     is_down = bool(maint.get("is_down", False))
     down_reason = maint.get("reason", "") if is_down else ""
     down_since = maint.get("updated_at") if is_down else None
@@ -515,9 +577,82 @@ def record_history(printer_id):
     history_store.submit(_dashboard_status(printer, include_snapshot=False))
 
 
+def _fleet_status_fingerprint(maint_snapshot):
+    """Fast in-memory state signature to avoid redundant serialization across polling clients."""
+    with status_lock:
+        version = _status_cache_version
+        rows = []
+        for printer in printer_configs:
+            pid = printer["id"]
+            t = printer_status.get(pid) or {}
+            rows.append((
+                pid,
+                printer.get("name"),
+                printer.get("model"),
+                bool(t.get("connected", False)),
+                t.get("connection_code"),
+                t.get("print_status"),
+                t.get("print_file"),
+                t.get("print_progress"),
+                t.get("print_time_remaining"),
+                t.get("nozzle_temp"),
+                t.get("nozzle_target"),
+                t.get("bed_temp"),
+                t.get("bed_target"),
+                t.get("hms_error"),
+                t.get("last_updated"),
+                len(t.get("ams") or ()),
+            ))
+    maint_sig = tuple(
+        (pid, bool(entry.get("is_down")), entry.get("reason", ""), entry.get("updated_at"))
+        for pid, entry in sorted(maint_snapshot.items())
+    )
+    return (version, tuple(rows), maint_sig)
+
+
 @app.get("/api/status/printers")
 def get_all_status():
-    return jsonify([_dashboard_status(printer) for printer in printer_configs])
+    maint_snapshot = (
+        maintenance_store.snapshot() if maintenance_store is not None else {}
+    )
+    now = time.monotonic()
+    body = None
+    etag = None
+
+    if snapshot_worker is None and STATUS_CACHE_TTL_SECONDS > 0:
+        cache_key = _fleet_status_fingerprint(maint_snapshot)
+        with status_lock:
+            if (
+                _status_response_cache["key"] == cache_key
+                and (now - _status_response_cache["built_at"]) < STATUS_CACHE_TTL_SECONDS
+            ):
+                body = _status_response_cache["body"]
+                etag = _status_response_cache["etag"]
+        if body is None:
+            payload = [
+                _dashboard_status(printer, maint_snapshot=maint_snapshot)
+                for printer in printer_configs
+            ]
+            body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            etag = hashlib.sha256(body).hexdigest()[:24]
+            with status_lock:
+                _status_response_cache["key"] = cache_key
+                _status_response_cache["body"] = body
+                _status_response_cache["etag"] = etag
+                _status_response_cache["built_at"] = now
+    else:
+        payload = [
+            _dashboard_status(printer, maint_snapshot=maint_snapshot)
+            for printer in printer_configs
+        ]
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        etag = hashlib.sha256(body).hexdigest()[:24]
+
+    response = Response(body, content_type="application/json")
+    response.set_etag(etag)
+    response.headers["Cache-Control"] = "private, no-cache"
+    response.make_conditional(request)
+    return response
 
 
 @app.get("/api/status/printers/<int:printer_id>")

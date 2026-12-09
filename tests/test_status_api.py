@@ -509,3 +509,60 @@ def test_public_diagnostics_do_not_echo_connection_errors_or_model_secrets(monke
     assert response.get_json()["connection"]["code"] == "waiting_report"
     for secret in ("CANARY_SERIAL", "CANARY_CODE", "192.168.6.18", "rtspx://", "subscription_mid"):
         assert secret not in response.get_data(as_text=True)
+
+
+def test_mqtt_history_gate_throttles_unchanged_reports(monkeypatch):
+    recorded = []
+    monkeypatch.setattr(status_api, "printer_status", {1: {"connected": False}})
+    monkeypatch.setattr(status_api, "_history_gate", {})
+    monkeypatch.setattr(status_api, "record_history", lambda pid: recorded.append(pid))
+    userdata = {"printer_id": 1, "serial": "SERIAL_1", "model": "X1E"}
+
+    def send(fields):
+        msg = MagicMock()
+        msg.payload = json.dumps({"print": fields}).encode()
+        status_api.on_message(MagicMock(), userdata, msg)
+
+    send({"gcode_state": "RUNNING", "gcode_file": "plate1.3mf", "mc_percent": 10})
+    send({"gcode_state": "RUNNING", "gcode_file": "plate1.3mf", "mc_percent": 10})
+    send({"gcode_state": "RUNNING", "gcode_file": "plate1.3mf", "mc_percent": 10})
+    assert len(recorded) == 1
+
+    # Progress change passes the gate immediately.
+    send({"gcode_state": "RUNNING", "gcode_file": "plate1.3mf", "mc_percent": 11})
+    assert len(recorded) == 2
+
+    # State transition passes the gate immediately.
+    send({"gcode_state": "FINISH", "gcode_file": "plate1.3mf", "mc_percent": 100})
+    assert len(recorded) == 3
+
+
+def test_status_printers_supports_etag_and_304_not_modified(monkeypatch):
+    monkeypatch.setattr(
+        status_api,
+        "printer_configs",
+        [{"id": 1, "name": "Alpha", "model": "P1S", "serial": "S1", "access_code": "A1"}],
+    )
+    monkeypatch.setattr(
+        status_api,
+        "printer_status",
+        {1: {"connected": True, "print_status": "IDLE", "print_progress": 0, "last_updated": None}},
+    )
+    monkeypatch.setattr(status_api, "snapshot_worker", None)
+    client = status_api.app.test_client()
+
+    first = client.get("/api/status/printers")
+    assert first.status_code == 200
+    etag = first.headers.get("ETag")
+    assert etag
+
+    cached = client.get("/api/status/printers", headers={"If-None-Match": etag})
+    assert cached.status_code == 304
+    assert cached.data == b""
+
+    # In-place state change invalidates the cached ETag immediately.
+    status_api.printer_status[1]["print_status"] = "RUNNING"
+    updated = client.get("/api/status/printers", headers={"If-None-Match": etag})
+    assert updated.status_code == 200
+    assert updated.headers.get("ETag") != etag
+    assert updated.get_json()[0]["state"] == "printing"

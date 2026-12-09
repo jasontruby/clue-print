@@ -18,8 +18,13 @@ def register_farm_routes(app, status_module):
         group_by = request.args.get("group_by", "model").strip().lower()
         if group_by not in ("model", "location"):
             return jsonify({"error": "group_by must be model or location"}), 400
+        maint_snapshot = (
+            status_module.maintenance_store.snapshot()
+            if status_module.maintenance_store is not None
+            else {}
+        )
         printers = [
-            status_module._dashboard_status(printer)
+            status_module._dashboard_status(printer, maint_snapshot=maint_snapshot)
             for printer in status_module.printer_configs
         ]
         groups = {}
@@ -72,9 +77,16 @@ def register_farm_routes(app, status_module):
 
     @app.get("/api/farm/summary")
     def get_farm_summary():
+        maint_snapshot = (
+            status_module.maintenance_store.snapshot()
+            if status_module.maintenance_store is not None
+            else {}
+        )
         printers = []
         for printer in status_module.printer_configs:
-            status = status_module._dashboard_status(printer, include_snapshot=False)
+            status = status_module._dashboard_status(
+                printer, include_snapshot=False, maint_snapshot=maint_snapshot
+            )
             if not status.get("is_down"):
                 printers.append(status)
         counts = {"printing": 0, "idle": 0, "offline": 0, "error": 0}

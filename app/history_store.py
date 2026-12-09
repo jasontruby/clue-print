@@ -610,7 +610,7 @@ class HistoryStore:
             )
             with self._state_lock:
                 self._written_updates += 1
-            self._prune(connection, _timestamp(observed_at))
+        self._prune(connection, _timestamp(observed_at))
 
     @staticmethod
     def _start_run(connection, printer_id, name, model, job_name, started_at):
@@ -649,6 +649,12 @@ class HistoryStore:
                 "DELETE FROM print_runs WHERE ended_at IS NOT NULL AND ended_at < ?",
                 (event_cutoff,),
             )
+        try:
+            connection.execute("PRAGMA incremental_vacuum(200)")
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            connection.execute("PRAGMA optimize")
+        except sqlite3.Error:
+            pass
         self._last_cleanup = now
 
     def _set_error(self, message):

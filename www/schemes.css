@@ -280,6 +280,7 @@
 
 :root[data-scheme] .farm-clear,
 :root[data-scheme] .farm-updated,
+:root[data-scheme] .sort-label,
 :root[data-scheme] .layout-label,
 :root[data-scheme] .run-dialog-meta,
 :root[data-scheme] .run-summary dt,
@@ -294,10 +295,42 @@
     text-underline-offset: 4px;
 }
 
+:root[data-scheme] .sort-controls,
+:root[data-scheme] .custom-sort-bar,
 :root[data-scheme] .layout-controls,
 :root[data-scheme] .view-tabs {
     border-color: var(--cp-border);
     background: var(--cp-surface);
+}
+
+:root[data-scheme] .custom-sort-bar {
+    color: var(--cp-muted);
+}
+
+:root[data-scheme] .custom-sort-reset {
+    border-color: var(--cp-line);
+    background: var(--cp-raised);
+    color: var(--cp-text);
+}
+
+:root[data-scheme] .custom-sort-reset:hover {
+    border-color: var(--cp-accent);
+    background: var(--cp-hover);
+}
+
+:root[data-scheme] .grid-container.is-custom-sort .printer-card.is-drag-placeholder {
+    outline-color: var(--cp-accent);
+}
+
+:root[data-scheme] .drag-ghost {
+    outline-color: var(--cp-accent);
+}
+
+:root[data-scheme] .sort-select,
+:root[data-scheme] .sort-select option {
+    border-color: var(--cp-line);
+    background: var(--cp-raised);
+    color: var(--cp-text);
 }
 
 :root[data-scheme] .layout-btn,

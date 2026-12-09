@@ -93,3 +93,60 @@ test("diagnostic messages are rendered as text, never executable markup", () => 
     assert.equal(images.length, 1);
     assert.equal(images[0].src, "assets/cursed-benchy.jpg");
 });
+
+test("sortPrinters orders printers accurately across status and metadata modes", () => {
+    const fleet = [
+        { id: 1, name: "Zeta", model: "X1E", online: true, state: "idle", is_down: false },
+        { id: 2, name: "Alpha", model: "P1S", online: true, state: "printing", progress_pct: 40, remaining_mins: 45, is_down: false },
+        { id: 3, name: "Gamma", model: "P1S", online: false, state: "offline", is_down: false },
+        { id: 4, name: "Beta", model: "H2D", online: true, state: "error", is_down: false },
+        { id: 5, name: "Delta", model: "X1E", online: true, state: "printing", progress_pct: 85, remaining_mins: 12, is_down: false },
+        { id: 6, name: "Omega", model: "H2C", online: false, state: "offline", is_down: true },
+    ];
+
+    const ids = (mode) => Array.from(context.sortPrinters(fleet, mode), (p) => p.id);
+    const names = (mode) => Array.from(context.sortPrinters(fleet, mode), (p) => p.name);
+    const models = (mode) => Array.from(context.sortPrinters(fleet, mode), (p) => p.model);
+
+    assert.deepEqual(ids("default"), [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(ids("attention"), [4, 6, 3, 2, 5, 1]);
+    assert.deepEqual(ids("printing"), [5, 2, 1, 4, 3, 6]);
+    assert.deepEqual(ids("finishing"), [5, 2, 1, 4, 3, 6]);
+    assert.deepEqual(ids("idle"), [1, 2, 5, 4, 3, 6]);
+    assert.deepEqual(ids("down"), [6, 4, 3, 2, 5, 1]);
+    assert.deepEqual(names("name"), ["Alpha", "Beta", "Delta", "Gamma", "Omega", "Zeta"]);
+    assert.deepEqual(models("model"), ["H2C", "H2D", "P1S", "P1S", "X1E", "X1E"]);
+});
+
+test("custom sort order preserves browser layout and handles fleet changes cleanly", () => {
+    const fleet = [
+        { id: 1, name: "One", online: true, state: "idle" },
+        { id: 2, name: "Two", online: true, state: "printing" },
+        { id: 3, name: "Three", online: false, state: "offline" },
+        { id: 4, name: "Four", online: true, state: "idle" },
+    ];
+
+    assert.deepEqual(
+        Array.from(context.normalizeCustomOrder([3, "1", 3, "", null, undefined, " 2 "])),
+        ["3", "1", "2"]
+    );
+
+    // Saved order includes a removed printer (99) and omits a newly added printer (4).
+    const sorted = Array.from(
+        context.sortPrinters(fleet, "custom", ["99", "3", "1", "2"]),
+        (p) => p.id
+    );
+    assert.deepEqual(sorted, [3, 1, 2, 4]);
+
+    // Empty custom order falls back to config order.
+    assert.deepEqual(
+        Array.from(context.sortPrinters(fleet, "custom", []), (p) => p.id),
+        [1, 2, 3, 4]
+    );
+
+    // Reconcile drops removed IDs and appends new fleet IDs in config order.
+    assert.deepEqual(
+        Array.from(context.reconcileCustomOrder(["99", "3", "1", "3"], fleet)),
+        ["3", "1", "2", "4"]
+    );
+});

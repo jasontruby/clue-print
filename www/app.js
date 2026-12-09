@@ -22,6 +22,13 @@ const HISTORY_PAGE_SIZE = 50;
 const MAX_EXPORT_ROWS = 10000;
 const LAYOUTS = ["auto", "4", "2"];
 const LEGACY_LAYOUTS = { "1x1": "2", "2x1": "2", "2x2": "2", "3x1": "4", "4x1": "4" };
+const SORT_MODES = ["default", "custom", "attention", "printing", "finishing", "idle", "down", "name", "model"];
+const CUSTOM_SORT_STORAGE_KEY = "custom-printer-order";
+let currentSort = "default";
+let customSortOrder = [];
+let isDraggingCard = false;
+let pendingGridRender = false;
+let suppressCardClickUntil = 0;
 // "Fit to screen" sizes rows so 30 tiles fill one screen; extra printers scroll below.
 const TILES_PER_SCREEN = 30;
 const FIT_MIN_COLUMNS = 5;
@@ -55,7 +62,10 @@ let appliedHistoryFilters = null;
 let printerOptionsSignature = "";
 
 let lastStatusAt = null;
+let lastStatusEtag = "";
 let lastFailure = "";
+let activeDashboardView = "live";
+const BACKGROUND_TAB_REFRESH_MS = 30000;
 let statusInFlight = false;
 let hasRenderedPrinters = false;
 let lastPrinters = [];
@@ -347,6 +357,7 @@ function createPrinterCard(printer) {
     image.alt = "Placeholder: a cursed Benchy on a build plate, not a camera capture";
     image.width = 640;
     image.height = 360;
+    image.draggable = false;
     const caption = document.createElement("figcaption");
     snapshot.append(image, caption);
 
@@ -401,7 +412,150 @@ function patchPrinterCard(card, printer) {
     }
 }
 
+function compareNames(a, b) {
+    return printerName(a).localeCompare(printerName(b), undefined, { sensitivity: "base", numeric: true });
+}
+
+function normalizeCustomOrder(order) {
+    if (!Array.isArray(order)) {
+        return [];
+    }
+    const seen = new Set();
+    const result = [];
+    for (const item of order) {
+        if (item === null || item === undefined) {
+            continue;
+        }
+        const key = String(item).trim();
+        if (!key || seen.has(key)) {
+            continue;
+        }
+        seen.add(key);
+        result.push(key);
+    }
+    return result;
+}
+
+function reconcileCustomOrder(savedOrder, printers) {
+    if (!Array.isArray(printers)) {
+        return [];
+    }
+    const validIds = new Set(printers.map((printer) => String(printer.id)));
+    const cleaned = normalizeCustomOrder(savedOrder).filter((id) => validIds.has(id));
+    const present = new Set(cleaned);
+    for (const printer of printers) {
+        const id = String(printer.id);
+        if (!present.has(id)) {
+            cleaned.push(id);
+            present.add(id);
+        }
+    }
+    return cleaned;
+}
+
+function sortPrinters(printers, mode = currentSort, customOrder = customSortOrder) {
+    if (!Array.isArray(printers) || mode === "default" || !SORT_MODES.includes(mode)) {
+        return Array.isArray(printers) ? [...printers] : [];
+    }
+    const list = [...printers];
+    if (mode === "custom") {
+        const normalized = normalizeCustomOrder(customOrder);
+        if (!normalized.length) {
+            return list;
+        }
+        const rankById = new Map(normalized.map((id, idx) => [id, idx]));
+        list.sort((a, b) => {
+            const ra = rankById.has(String(a.id)) ? rankById.get(String(a.id)) : Infinity;
+            const rb = rankById.has(String(b.id)) ? rankById.get(String(b.id)) : Infinity;
+            return ra - rb;
+        });
+        return list;
+    }
+    const attentionRank = (p) => {
+        const s = displayState(p);
+        if (s === "hms_error" || s === "error") return 0;
+        if (s === "paused") return 1;
+        if (p.is_down) return 2;
+        if (s === "offline") return 3;
+        if (s === "printing") return 4;
+        if (s === "finished") return 5;
+        return 6;
+    };
+    const printingRank = (p) => {
+        if (p.is_down) return 6;
+        const s = displayState(p);
+        if (s === "printing") return 0;
+        if (s === "paused") return 1;
+        if (s === "finished") return 2;
+        if (s === "idle") return 3;
+        if (s === "error" || s === "hms_error") return 4;
+        return 5;
+    };
+    const idleRank = (p) => {
+        if (p.is_down) return 6;
+        const s = displayState(p);
+        if (s === "idle") return 0;
+        if (s === "finished") return 1;
+        if (s === "paused") return 2;
+        if (s === "printing") return 3;
+        if (s === "error" || s === "hms_error") return 4;
+        return 5;
+    };
+    const remainingValue = (p) => {
+        const s = displayState(p);
+        if (p.is_down || (s !== "printing" && s !== "paused")) return Infinity;
+        const mins = toFiniteNumber(p.remaining_mins);
+        return Number.isFinite(mins) && mins >= 0 ? mins : Infinity;
+    };
+
+    list.sort((a, b) => {
+        if (mode === "attention") {
+            return attentionRank(a) - attentionRank(b) || compareNames(a, b);
+        }
+        if (mode === "printing") {
+            const diff = printingRank(a) - printingRank(b);
+            if (diff !== 0) return diff;
+            if (printingRank(a) === 0) {
+                const pa = toFiniteNumber(a.progress_pct);
+                const pb = toFiniteNumber(b.progress_pct);
+                const progDiff = (Number.isFinite(pb) ? pb : -1) - (Number.isFinite(pa) ? pa : -1);
+                if (progDiff !== 0) return progDiff;
+            }
+            return compareNames(a, b);
+        }
+        if (mode === "finishing") {
+            const ra = remainingValue(a);
+            const rb = remainingValue(b);
+            if (ra !== rb) return ra - rb;
+            return printingRank(a) - printingRank(b) || compareNames(a, b);
+        }
+        if (mode === "idle") {
+            return idleRank(a) - idleRank(b) || compareNames(a, b);
+        }
+        if (mode === "down") {
+            const da = a.is_down ? 0 : 1;
+            const db = b.is_down ? 0 : 1;
+            return da - db || attentionRank(a) - attentionRank(b) || compareNames(a, b);
+        }
+        if (mode === "name") {
+            return compareNames(a, b);
+        }
+        if (mode === "model") {
+            const ma = textOrEmpty(a.model).toUpperCase();
+            const mb = textOrEmpty(b.model).toUpperCase();
+            return ma.localeCompare(mb) || compareNames(a, b);
+        }
+        return 0;
+    });
+    return list;
+}
+
 function renderPrintersGrid(printers) {
+    if (isDraggingCard) {
+        pendingGridRender = true;
+        return;
+    }
+    const ordered = sortPrinters(printers, currentSort, customSortOrder);
     const grid = document.getElementById("printers-grid");
     const existingById = new Map();
     for (const node of Array.from(grid.children)) {
@@ -412,7 +566,7 @@ function renderPrintersGrid(printers) {
         }
     }
     const desiredIds = new Set();
-    printers.forEach((printer, index) => {
+    ordered.forEach((printer, index) => {
         const idKey = String(printer.id);
         desiredIds.add(idKey);
         let card = existingById.get(idKey);
@@ -595,6 +749,55 @@ function updateFinishingSummary(printers) {
         : "No printers finishing within 1 hour";
 }
 
+async function fetchStatusConditional() {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const headers = hasRenderedPrinters && lastStatusEtag
+        ? { "If-None-Match": lastStatusEtag }
+        : {};
+    try {
+        const response = await fetch(STATUS_URL, {
+            cache: "no-store",
+            headers,
+            signal: controller.signal,
+        });
+        if (response.status === 304) {
+            return { notModified: true, payload: null, etag: lastStatusEtag };
+        }
+        if (!response.ok) {
+            const detail = response.status === 400 || response.status === 503
+                ? await readServerError(response)
+                : "";
+            const reason = HTTP_REASONS[response.status] || "the server returned an error";
+            throw new StatusError(
+                detail
+                    ? `the server said: ${detail} (HTTP ${response.status})`
+                    : `${reason} (HTTP ${response.status})`
+            );
+        }
+        const etag = response.headers.get("ETag") || "";
+        try {
+            return { notModified: false, payload: await response.json(), etag };
+        } catch {
+            throw new StatusError("the server sent a response the dashboard could not read");
+        }
+    } catch (error) {
+        if (error instanceof StatusError) {
+            throw error;
+        }
+        if (error && error.name === "AbortError") {
+            throw new StatusError("the server took too long to respond");
+        }
+        throw new StatusError(
+            navigator.onLine === false
+                ? "this screen is offline"
+                : "the status server could not be reached"
+        );
+    } finally {
+        window.clearTimeout(timer);
+    }
+}
+
 async function refreshStatus() {
     if (statusInFlight) {
         return;
@@ -603,10 +806,16 @@ async function refreshStatus() {
     const retry = document.getElementById("status-retry");
     retry.disabled = true;
     try {
-        const payload = await fetchJson(STATUS_URL);
+        const { notModified, payload, etag } = await fetchStatusConditional();
+        if (notModified) {
+            lastStatusAt = Date.now();
+            lastFailure = "";
+            return;
+        }
         if (!Array.isArray(payload)) {
             throw new StatusError("the server sent a response the dashboard could not read");
         }
+        lastStatusEtag = etag;
         // One malformed record should not blank the other printers.
         const printers = payload.filter((printer) => printer && typeof printer === "object");
         lastStatusAt = Date.now();
@@ -1370,6 +1579,7 @@ async function loadSchedule() {
 
 function setDashboardView(view) {
     const activeView = ["live", "schedule", "history"].includes(view) ? view : "live";
+    activeDashboardView = activeView;
     const showHistory = activeView === "history";
     for (const name of ["live", "schedule", "history"]) {
         const selected = name === activeView;
@@ -1380,6 +1590,10 @@ function setDashboardView(view) {
         tab.tabIndex = selected ? 0 : -1;
     }
     document.getElementById("layout-controls").hidden = activeView !== "live";
+    const sortControls = document.getElementById("sort-controls");
+    if (sortControls) {
+        sortControls.hidden = activeView !== "live";
+    }
     if (showHistory && appliedHistoryFilters === null) {
         submitHistorySearch();
     }
@@ -1392,6 +1606,9 @@ function setDashboardView(view) {
             window.CameraSnapshots.sync(lastPrinters);
         }
         fitGridToScreen();
+        if (!lastStatusAt || Date.now() - lastStatusAt >= REFRESH_INTERVAL_MS) {
+            refreshStatus();
+        }
     }
 }
 
@@ -1444,10 +1661,388 @@ function loadLayoutPreference() {
     applyLayout(layout);
 }
 
+function loadCustomOrder() {
+    try {
+        const raw = localStorage.getItem(CUSTOM_SORT_STORAGE_KEY);
+        customSortOrder = raw ? normalizeCustomOrder(JSON.parse(raw)) : [];
+    } catch {
+        customSortOrder = [];
+    }
+}
+
+function saveCustomOrder(order) {
+    customSortOrder = normalizeCustomOrder(order);
+    try {
+        localStorage.setItem(CUSTOM_SORT_STORAGE_KEY, JSON.stringify(customSortOrder));
+    } catch {
+        // Reordering still works for the current session when storage is unavailable.
+    }
+}
+
+function resetCustomOrder() {
+    const defaultIds = lastPrinters.map((printer) => String(printer.id));
+    saveCustomOrder(defaultIds);
+    if (lastPrinters.length) {
+        renderPrintersGrid(lastPrinters);
+        fitGridToScreen();
+    }
+}
+
+function applySort(mode) {
+    const previousSort = currentSort;
+    currentSort = SORT_MODES.includes(mode) ? mode : "default";
+    if (currentSort === "custom" && !customSortOrder.length && lastPrinters.length) {
+        const seed = sortPrinters(lastPrinters, previousSort, customSortOrder)
+            .map((printer) => String(printer.id));
+        saveCustomOrder(seed);
+    }
+    const select = document.getElementById("printer-sort");
+    if (select) {
+        select.value = currentSort;
+    }
+    const grid = document.getElementById("printers-grid");
+    if (grid) {
+        grid.classList.toggle("is-custom-sort", currentSort === "custom");
+    }
+    const customBar = document.getElementById("custom-sort-bar");
+    if (customBar) {
+        customBar.hidden = currentSort !== "custom";
+    }
+    try {
+        localStorage.setItem("preferred-sort", currentSort);
+    } catch {
+        // Sorting still works when browser storage is unavailable.
+    }
+    if (lastPrinters.length) {
+        renderPrintersGrid(lastPrinters);
+        fitGridToScreen();
+    } else {
+        fitGridToScreen();
+    }
+}
+
+function loadSortPreference() {
+    loadCustomOrder();
+    let mode = "default";
+    try {
+        mode = localStorage.getItem("preferred-sort") || mode;
+    } catch {
+        // Use the default order when browser storage is unavailable.
+    }
+    applySort(mode);
+}
+
 for (const button of document.querySelectorAll(".layout-btn")) {
     button.addEventListener("click", () => applyLayout(button.dataset.layout));
 }
+const printerSortSelect = document.getElementById("printer-sort");
+if (printerSortSelect) {
+    printerSortSelect.addEventListener("change", (event) => applySort(event.target.value));
+}
+const customSortResetBtn = document.getElementById("custom-sort-reset");
+if (customSortResetBtn) {
+    customSortResetBtn.addEventListener("click", resetCustomOrder);
+}
+
+function initCustomCardDrag() {
+    const grid = document.getElementById("printers-grid");
+    if (!grid) {
+        return;
+    }
+    const MOUSE_DRAG_THRESHOLD_PX = 6;
+    const TOUCH_HOLD_MS = 220;
+    const TOUCH_SCROLL_CANCEL_PX = 10;
+    const EDGE_SCROLL_ZONE_PX = 72;
+    const EDGE_SCROLL_MAX_PX = 14;
+    const SAME_TARGET_COOLDOWN_MS = 80;
+    const INTERACTIVE_SELECTOR = "button, a, input, select, textarea, label";
+
+    let drag = null;
+
+    function preventTouchScroll(event) {
+        if (drag && drag.active) {
+            event.preventDefault();
+        }
+    }
+
+    function stopAutoScroll() {
+        if (drag && drag.scrollRaf) {
+            window.cancelAnimationFrame(drag.scrollRaf);
+            drag.scrollRaf = 0;
+        }
+    }
+
+    function stepAutoScroll() {
+        if (!drag || !drag.active) {
+            return;
+        }
+        const y = drag.lastY;
+        const vh = window.innerHeight;
+        let delta = 0;
+        if (y < EDGE_SCROLL_ZONE_PX) {
+            const ratio = Math.min(1, (EDGE_SCROLL_ZONE_PX - y) / EDGE_SCROLL_ZONE_PX);
+            delta = -Math.ceil(ratio * EDGE_SCROLL_MAX_PX);
+        } else if (y > vh - EDGE_SCROLL_ZONE_PX) {
+            const ratio = Math.min(1, (y - (vh - EDGE_SCROLL_ZONE_PX)) / EDGE_SCROLL_ZONE_PX);
+            delta = Math.ceil(ratio * EDGE_SCROLL_MAX_PX);
+        }
+        if (delta !== 0) {
+            window.scrollBy(0, delta);
+            updateDropTarget(drag.lastX, drag.lastY);
+            drag.scrollRaf = window.requestAnimationFrame(stepAutoScroll);
+        } else {
+            drag.scrollRaf = 0;
+        }
+    }
+
+    function updateDropTarget(clientX, clientY) {
+        if (!drag || !drag.active) {
+            return;
+        }
+        const hit = document.elementFromPoint(clientX, clientY);
+        const target = hit ? hit.closest("[data-printer-card]") : null;
+        if (!target || target === drag.card || !grid.contains(target)) {
+            return;
+        }
+        const now = Date.now();
+        if (target === drag.lastSwappedTarget && now - drag.lastSwapAt < SAME_TARGET_COOLDOWN_MS) {
+            return;
+        }
+        const relation = drag.card.compareDocumentPosition(target);
+        if (relation & Node.DOCUMENT_POSITION_FOLLOWING) {
+            target.after(drag.card);
+        } else if (relation & Node.DOCUMENT_POSITION_PRECEDING) {
+            target.before(drag.card);
+        }
+        drag.lastSwappedTarget = target;
+        drag.lastSwapAt = now;
+    }
+
+    function activateDrag() {
+        if (!drag || drag.active) {
+            return;
+        }
+        drag.active = true;
+        isDraggingCard = true;
+        drag.originalOrder = Array.from(
+            grid.querySelectorAll("[data-printer-card]"),
+            (el) => String(el.dataset.printerId)
+        );
+        const rect = drag.card.getBoundingClientRect();
+        const ghost = drag.card.cloneNode(true);
+        ghost.classList.add("drag-ghost");
+        ghost.removeAttribute("data-printer-card");
+        ghost.removeAttribute("data-printer-id");
+        ghost.setAttribute("aria-hidden", "true");
+        for (const fig of ghost.querySelectorAll("[data-snapshot-printer]")) {
+            fig.removeAttribute("data-snapshot-printer");
+        }
+        ghost.style.width = `${rect.width}px`;
+        ghost.style.height = `${rect.height}px`;
+        ghost.style.left = `${rect.left}px`;
+        ghost.style.top = `${rect.top}px`;
+        document.body.append(ghost);
+        drag.ghost = ghost;
+
+        drag.card.classList.add("is-drag-placeholder");
+        grid.classList.add("is-reordering");
+        document.body.classList.add("is-card-dragging");
+        try {
+            drag.card.setPointerCapture(drag.pointerId);
+        } catch {
+            // Pointer capture is optional; window listeners still track the drag.
+        }
+        window.addEventListener("touchmove", preventTouchScroll, { passive: false });
+        if (drag.isTouch && navigator.vibrate) {
+            try {
+                navigator.vibrate(15);
+            } catch {
+                // Ignore vibrate errors on restricted browsers.
+            }
+        }
+        const dx = drag.lastX - drag.startX;
+        const dy = drag.lastY - drag.startY;
+        ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.02)`;
+    }
+
+    function cleanupDrag(commit) {
+        if (!drag) {
+            return;
+        }
+        const state = drag;
+        drag = null;
+        if (state.holdTimer) {
+            window.clearTimeout(state.holdTimer);
+        }
+        if (state.scrollRaf) {
+            window.cancelAnimationFrame(state.scrollRaf);
+        }
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerEnd);
+        window.removeEventListener("pointercancel", onPointerCancel);
+        window.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("blur", onPointerCancel);
+        window.removeEventListener("touchmove", preventTouchScroll);
+
+        if (state.active) {
+            try {
+                if (state.card.hasPointerCapture(state.pointerId)) {
+                    state.card.releasePointerCapture(state.pointerId);
+                }
+            } catch {
+                // Ignore if already released.
+            }
+            if (state.ghost) {
+                state.ghost.remove();
+            }
+            state.card.classList.remove("is-drag-placeholder");
+            grid.classList.remove("is-reordering");
+            document.body.classList.remove("is-card-dragging");
+
+            if (commit) {
+                const orderedIds = Array.from(
+                    grid.querySelectorAll("[data-printer-card]"),
+                    (el) => String(el.dataset.printerId)
+                );
+                saveCustomOrder(reconcileCustomOrder(orderedIds, lastPrinters));
+            } else if (state.originalOrder && state.originalOrder.length) {
+                saveCustomOrder(state.originalOrder);
+                pendingGridRender = true;
+            }
+            suppressCardClickUntil = Date.now() + 250;
+            isDraggingCard = false;
+            if (pendingGridRender && lastPrinters.length) {
+                pendingGridRender = false;
+                renderPrintersGrid(lastPrinters);
+                fitGridToScreen();
+            }
+        }
+    }
+
+    function onPointerMove(event) {
+        if (!drag || event.pointerId !== drag.pointerId) {
+            return;
+        }
+        drag.lastX = event.clientX;
+        drag.lastY = event.clientY;
+        const dx = event.clientX - drag.startX;
+        const dy = event.clientY - drag.startY;
+        const dist = Math.hypot(dx, dy);
+
+        if (!drag.active) {
+            if (drag.isTouch) {
+                if (dist > TOUCH_SCROLL_CANCEL_PX) {
+                    cleanupDrag(false);
+                }
+                return;
+            }
+            if (dist >= MOUSE_DRAG_THRESHOLD_PX) {
+                activateDrag();
+            } else {
+                return;
+            }
+        }
+
+        event.preventDefault();
+        drag.ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.02)`;
+        updateDropTarget(event.clientX, event.clientY);
+        if (!drag.scrollRaf && (event.clientY < EDGE_SCROLL_ZONE_PX || event.clientY > window.innerHeight - EDGE_SCROLL_ZONE_PX)) {
+            drag.scrollRaf = window.requestAnimationFrame(stepAutoScroll);
+        } else if (event.clientY >= EDGE_SCROLL_ZONE_PX && event.clientY <= window.innerHeight - EDGE_SCROLL_ZONE_PX) {
+            stopAutoScroll();
+        }
+    }
+
+    function onPointerEnd(event) {
+        if (!drag || event.pointerId !== drag.pointerId) {
+            return;
+        }
+        cleanupDrag(true);
+    }
+
+    function onPointerCancel(event) {
+        if (!drag) {
+            return;
+        }
+        if (event && event.pointerId !== undefined && event.pointerId !== drag.pointerId) {
+            return;
+        }
+        cleanupDrag(false);
+    }
+
+    function onKeyDown(event) {
+        if (event.key === "Escape" && drag && drag.active) {
+            event.preventDefault();
+            cleanupDrag(false);
+        }
+    }
+
+    grid.addEventListener("dragstart", (event) => {
+        if (currentSort === "custom") {
+            event.preventDefault();
+        }
+    });
+
+    grid.addEventListener("contextmenu", (event) => {
+        if (currentSort === "custom" && (drag || event.target.closest("[data-printer-card]"))) {
+            event.preventDefault();
+        }
+    });
+
+    grid.addEventListener("pointerdown", (event) => {
+        if (currentSort !== "custom" || drag) {
+            return;
+        }
+        if (event.pointerType === "mouse" && event.button !== 0) {
+            return;
+        }
+        if (event.target.closest(INTERACTIVE_SELECTOR)) {
+            return;
+        }
+        const card = event.target.closest("[data-printer-card]");
+        if (!card || !grid.contains(card)) {
+            return;
+        }
+        const isTouch = event.pointerType !== "mouse";
+        drag = {
+            card,
+            pointerId: event.pointerId,
+            isTouch,
+            startX: event.clientX,
+            startY: event.clientY,
+            lastX: event.clientX,
+            lastY: event.clientY,
+            active: false,
+            ghost: null,
+            holdTimer: 0,
+            scrollRaf: 0,
+            lastSwappedTarget: null,
+            lastSwapAt: 0,
+            originalOrder: null,
+        };
+        if (isTouch) {
+            drag.holdTimer = window.setTimeout(() => {
+                if (drag && !drag.active) {
+                    activateDrag();
+                }
+            }, TOUCH_HOLD_MS);
+        }
+        window.addEventListener("pointermove", onPointerMove, { passive: false });
+        window.addEventListener("pointerup", onPointerEnd);
+        window.addEventListener("pointercancel", onPointerCancel);
+        window.addEventListener("keydown", onKeyDown);
+        window.addEventListener("blur", onPointerCancel);
+    });
+}
+
+initCustomCardDrag();
+
 document.getElementById("printers-grid").addEventListener("click", (event) => {
+    if (Date.now() < suppressCardClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+    }
     const btn = event.target.closest(".card-maintenance-btn");
     if (!btn || !window.clueAdmin) {
         return;
@@ -1515,22 +2110,48 @@ document.getElementById("run-dialog").addEventListener("close", () => {
 });
 
 loadLayoutPreference();
+loadSortPreference();
 window.addEventListener("resize", fitGridToScreen);
 if ("ResizeObserver" in window) {
     const fitObserver = new ResizeObserver(fitGridToScreen);
     fitObserver.observe(document.querySelector(".farm-header"));
     fitObserver.observe(document.getElementById("status-banner"));
+    const customBar = document.getElementById("custom-sort-bar");
+    if (customBar) {
+        fitObserver.observe(customBar);
+    }
 }
 refreshStatus();
 refreshHealth();
-window.setInterval(refreshStatus, REFRESH_INTERVAL_MS);
-window.setInterval(refreshHealth, HEALTH_INTERVAL_MS);
-window.setInterval(renderFreshness, 1000);
+window.setInterval(() => {
+    if (document.hidden) {
+        return;
+    }
+    if (
+        activeDashboardView !== "live"
+        && lastStatusAt !== null
+        && Date.now() - lastStatusAt < BACKGROUND_TAB_REFRESH_MS
+    ) {
+        return;
+    }
+    refreshStatus();
+}, REFRESH_INTERVAL_MS);
+window.setInterval(() => {
+    if (!document.hidden) {
+        refreshHealth();
+    }
+}, HEALTH_INTERVAL_MS);
+window.setInterval(() => {
+    if (!document.hidden) {
+        renderFreshness();
+    }
+}, 1000);
 // Browsers slow timers in background tabs; catch up as soon as the screen is shown.
 document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
         refreshStatus();
         refreshHealth();
+        renderFreshness();
     }
 });
 window.addEventListener("online", () => {
