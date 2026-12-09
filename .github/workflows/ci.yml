@@ -52,10 +52,11 @@ jobs:
             echo "FAIL (SEC-03): config-api is enabled in supervisord.conf"
             exit 1
           fi
-          grep -q '127.0.0.1:1984' go2rtc.yaml || {
-            echo "FAIL (SEC-04): go2rtc API must bind to container loopback"
+          if [ -e go2rtc.yaml ] || grep -qi go2rtc Dockerfile || \
+            grep -q '^\[program:go2rtc\]' supervisord.conf; then
+            echo "FAIL (SEC-04): Unused go2rtc binary/configuration must remain removed"
             exit 1
-          }
+          fi
           grep -q 'MAX_PRINTERS=unlimited' docker-compose.yml || {
             echo "FAIL (OPS-01): MAX_PRINTERS=unlimited missing from docker-compose.yml"
             exit 1

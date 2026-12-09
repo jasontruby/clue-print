@@ -44,7 +44,17 @@ for path in BLOCKED_PATHS:
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
     s.settimeout(1.0)
     if s.connect_ex(("127.0.0.1", 1984)) == 0:
-        failures.append("SEC-04: Host port 1984 (go2rtc) is open")
+        failures.append("SEC-04: Retired go2rtc host port 1984 is open")
+
+streaming_artifacts = subprocess.run(
+    ["docker", "exec", CONTAINER_NAME, "sh", "-c",
+     "! command -v go2rtc >/dev/null 2>&1 && test ! -e /app/go2rtc.yaml"],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+if streaming_artifacts.returncode != 0:
+    failures.append("SEC-04: Could not confirm unused go2rtc artifacts are absent")
 
 printers = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
 canaries = (

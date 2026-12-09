@@ -406,6 +406,7 @@ class HistoryStore:
         connection = None
         try:
             connection = self._connect()
+            connection.execute("PRAGMA auto_vacuum = INCREMENTAL")
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA synchronous = NORMAL")
             self._initialize_schema(connection)

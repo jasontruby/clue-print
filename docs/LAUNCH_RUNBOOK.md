@@ -1,8 +1,13 @@
 # Shipping & Launch Runbook: EPD 3D Print Farm Dashboard (Stage 1)
 
 ## 1. Pre-Launch Go / No-Go Checklist
+- [ ] The deployed image contains no go2rtc binary/configuration; retain ffmpeg for camera snapshots.
+- [ ] Verify camera reachability after the December 5 camera/network and
+  disk-photo authorization. Local .env enables capture; other deployments
+  default off. Completion photos persist by recorded run ID (30 days/50 per
+  printer), while live snapshots remain RAM-only.
 - [ ] All 3 GitHub Actions gates (`static-constraints`, `unit-and-integration`, `container-audit-e2e`) are green on `main` and `v1.0.0` is published to private `ghcr.io`.
-- [ ] Anthony revoked company-wide access to the Printer Inventory sheet and finalized camera, viewer-auth, and repo decisions. *(P1S `pushall` approved.)*
+- [ ] Confirm inventory access restrictions and repository visibility/access. D4 camera architecture is decided, not production-verified; complete implementation/hardware acceptance before enabling capture. D5 is password-free trusted-LAN viewing; D8 selects `jasontruby/clue-print`. *(P1S `pushall` approved.)*
 - [ ] Cait confirmed `Test-NetConnection <IP> -Port 8883` returned `True` on `1.x`, `2.x`, and `6.x` (TCP `990` remains closed).
 - [ ] Lydia verified the six `192.168.1.x` printer IPs and *HBK HeatBreak Kid* access code.
 

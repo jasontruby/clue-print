@@ -11,7 +11,7 @@ Stage 1 forks `neospektra/bambu-farm-monitor` (v3.4.0, commit `255880c`) and har
 
 ## 3. Acceptance Criteria (Definition of Done)
 - [ ] Private fork builds cleanly and passes `scripts/check_readonly_mqtt.py` (at most 1 approved P1S `pushall` call).
-- [ ] `scripts/security_audit.py` confirms HTTP `403`/`404` on `/api/config/*`, `/settings.html`, `/setup.html`, `/api/status/reconnect`, `/api/status/mqtt-test/*`, and `go2rtc` `/api/*`.
+- [ ] `scripts/security_audit.py` confirms the unused `go2rtc` binary/configuration is absent and HTTP `403`/`404` on configuration/setup/mutation paths and retired streaming API paths (`/api/streams`, `/api/`).
 - [ ] Port `1984` is unreachable from the LAN; TCP `990` remains closed in UniFi.
 - [ ] Container logs and `/api/status/*` payloads contain zero access codes, serials, or `rtspx://` credential strings.
 - [ ] All 24 active printers report live telemetry and the 5 down printers render offline cleanly.

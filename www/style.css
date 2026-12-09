@@ -5,13 +5,26 @@
 }
 
 body {
+    isolation: isolate;
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
     background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
     color: #fff;
     min-height: 100vh;
 }
 
+#antigravity-bg {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    z-index: 0;
+    pointer-events: none;
+}
+
 .container {
+    position: relative;
+    z-index: 1;
     max-width: 1920px;
     margin: 0 auto;
     padding: 20px;
@@ -74,6 +87,20 @@ body {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+}
+
+.farm-finishing {
+    flex-basis: 100%;
+    font-size: 0.9rem;
+    color: #d7e3f7;
+}
+
+.farm-down-chip {
+    padding: 4px 8px;
+    border: 1px solid #8d9ab0;
+    border-radius: 999px;
+    color: #d3dae6;
+    background: #18223a;
 }
 
 .farm-clear {
@@ -207,6 +234,17 @@ input:focus-visible {
 
     .view-tabs {
         justify-self: start;
+        max-width: 100%;
+        overflow-x: auto;
+    }
+
+    .schedule-heading {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .schedule-heading button {
+        align-self: flex-start;
     }
 
     .status-banner {
@@ -884,6 +922,26 @@ footer p {
     min-width: 0;
 }
 
+.printer-snapshot {
+    flex: 0 0 auto;
+    background: #10141a;
+}
+
+.printer-snapshot img {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+}
+
+.printer-snapshot figcaption {
+    padding: 6px 12px;
+    color: #e3e9f2;
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+}
+
 .printer-card .printer-status {
     flex: 1 1 auto;
 }
@@ -1024,6 +1082,73 @@ footer p {
     background: #fff;
     color: #13294f;
     font-weight: 700;
+}
+
+.schedule-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.schedule-heading .history-heading {
+    margin-bottom: 4px;
+}
+
+.schedule-intro,
+.schedule-empty {
+    margin: 4px 0 12px;
+    opacity: 0.88;
+}
+
+.schedule-section {
+    margin-top: 20px;
+}
+
+.schedule-section .history-subheading {
+    margin-top: 0;
+}
+
+.schedule-weekly-total {
+    margin: -4px 0 10px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.schedule-table td {
+    vertical-align: top;
+}
+
+.schedule-number {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.schedule-risk {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.schedule-risk[data-status="green"] {
+    background: var(--cp-ok, #d7f5df);
+    color: var(--cp-on-ok, #12451e);
+}
+
+.schedule-risk[data-status="red"] {
+    background: var(--cp-err, #ffe0dd);
+    color: var(--cp-on-err, #6a1711);
+}
+
+.schedule-empty {
+    margin-top: 8px;
+}
+
+.schedule-heading button:disabled {
+    opacity: 0.55;
+    cursor: wait;
 }
 
 .layout-controls[hidden] {
@@ -1523,6 +1648,12 @@ rect.run-band-offline {
 
 .printer-card.is-offline h2 {
     color: #d3dae6;
+}
+
+.printer-card.is-down {
+    filter: grayscale(0.75);
+    opacity: 0.62;
+    outline-style: dashed;
 }
 
 .printer-note {

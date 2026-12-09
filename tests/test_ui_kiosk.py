@@ -34,6 +34,11 @@ def test_shop_tv_1080p_renders_every_configured_printer_without_errors():
 
         tiles = page.locator("[data-printer-card], .printer-card")
         assert tiles.count() == expected_tiles
+        assert page.locator(".printer-snapshot img").count() == expected_tiles
+        page.wait_for_function(
+            "[...document.querySelectorAll('.printer-snapshot img')]"
+            ".every(img => img.complete && img.naturalWidth === 640 && img.naturalHeight === 360)"
+        )
 
         has_overflow = page.evaluate(
             "document.documentElement.scrollWidth > window.innerWidth"
@@ -55,6 +60,16 @@ def test_shop_tv_1080p_renders_every_configured_printer_without_errors():
         ).status == 200
         page.locator("#history-tab").click()
         assert page.locator("#history-view").is_visible()
+        assert page.locator("#history-events").evaluate(
+            "(events) => Boolean(events.closest('.history-table-wrap')"
+            ".compareDocumentPosition(document.getElementById('history-filters'))"
+            " & Node.DOCUMENT_POSITION_FOLLOWING)"
+        )
+        assert page.locator("#history-export-runs").evaluate(
+            "(link) => Boolean(link.closest('.history-export-actions')"
+            ".compareDocumentPosition(document.getElementById('history-filters'))"
+            " & Node.DOCUMENT_POSITION_FOLLOWING)"
+        )
         assert not page.locator("#layout-controls").is_visible()
         assert page.locator("#history-message").inner_text() != ""
         page.wait_for_function(
@@ -91,6 +106,20 @@ def test_shop_tv_1080p_renders_every_configured_printer_without_errors():
         assert runs_response.status == 200
         assert runs_response.headers["content-type"].startswith("text/csv")
         assert runs_response.body().startswith(b"\xef\xbb\xbf")
+        page.locator("#schedule-tab").click()
+        assert page.locator("#schedule-view").is_visible()
+        page.wait_for_function(
+            "document.getElementById('schedule-content').hidden === false"
+        )
+        assert "printer-hours available" in page.locator(
+            "#schedule-weekly-total"
+        ).inner_text()
+        assert page.locator("#schedule-capacity tr").count() > 0
+        assert not page.locator("#layout-controls").is_visible()
+        page.keyboard.press("ArrowRight")
+        assert page.locator("#history-view").is_visible()
+        page.keyboard.press("Home")
+        assert page.locator("#live-view").is_visible()
         assert console_errors == []
 
         assert page.goto(f"{BASE_URL}/settings.html").status in (403, 404)
