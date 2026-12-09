@@ -71,6 +71,7 @@
             <p class="history-message" id="schedule-message" role="status" aria-live="polite">
                 Open Schedule to load the latest estimate.
             </p>
+            <p class="schedule-sync-health" id="schedule-sync-health" hidden></p>
             <div id="schedule-content" hidden>
                 <section class="schedule-section" aria-labelledby="schedule-capacity-heading">
                     <h3 class="history-subheading" id="schedule-capacity-heading">Capacity by day</h3>
@@ -335,7 +336,7 @@
                 <h2 id="admin-dialog-title">Local admin</h2>
                 <button type="button" class="admin-close" id="admin-close">Close</button>
             </div>
-            <p class="admin-note">Password only. No user name. This sign-in cannot start, pause, stop, or change printers, and it cannot enable camera hardware.</p>
+            <p class="admin-note">Password only. No user name. This sign-in tracks internal printer Down/Active maintenance status and manages the local admin password. It cannot start, pause, stop, or change printer hardware.</p>
             <p class="admin-message" id="admin-message" role="status"></p>
             <div id="admin-signed-out">
                 <form id="admin-sign-in">
@@ -350,23 +351,54 @@
                 <p class="admin-warning" id="admin-default-warning" hidden>
                     The admin password is still the default. Change it before leaving this screen.
                 </p>
-                <form id="admin-change">
-                    <label for="admin-previous">Previous password
-                        <input type="password" id="admin-previous" name="previous_password"
-                               autocomplete="current-password" required maxlength="128">
-                    </label>
-                    <label for="admin-new">New password
-                        <input type="password" id="admin-new" name="new_password"
-                               autocomplete="new-password" required maxlength="128">
-                    </label>
-                    <label for="admin-confirm">Confirm new password
-                        <input type="password" id="admin-confirm" name="confirm_password"
-                               autocomplete="new-password" required maxlength="128">
-                    </label>
-                    <button type="submit" id="admin-change-button">Change password</button>
-                </form>
+                <section class="admin-maintenance-section" aria-labelledby="admin-maintenance-heading">
+                    <h3 id="admin-maintenance-heading">Printer maintenance (Down / Active)</h3>
+                    <p class="admin-note">Changes save to the local database immediately and exclude Down printers from capacity estimates. You can also use the Mark Down / Mark Active button on each printer card.</p>
+                    <div class="admin-maintenance-list" id="admin-maintenance-list"></div>
+                    <details class="admin-maintenance-log-wrap">
+                        <summary>Recent maintenance changes</summary>
+                        <ul class="admin-maintenance-log" id="admin-maintenance-log"></ul>
+                    </details>
+                </section>
+                <details class="admin-password-section">
+                    <summary>Change admin password</summary>
+                    <form id="admin-change">
+                        <label for="admin-previous">Previous password
+                            <input type="password" id="admin-previous" name="previous_password"
+                                   autocomplete="current-password" required maxlength="128">
+                        </label>
+                        <label for="admin-new">New password
+                            <input type="password" id="admin-new" name="new_password"
+                                   autocomplete="new-password" required maxlength="128">
+                        </label>
+                        <label for="admin-confirm">Confirm new password
+                            <input type="password" id="admin-confirm" name="confirm_password"
+                                   autocomplete="new-password" required maxlength="128">
+                        </label>
+                        <button type="submit" id="admin-change-button">Change password</button>
+                    </form>
+                </details>
                 <button type="button" id="admin-sign-out">Sign out</button>
             </div>
+        </dialog>
+
+        <dialog class="admin-dialog maintenance-dialog" id="maintenance-dialog" aria-labelledby="maintenance-dialog-title">
+            <div class="admin-dialog-header">
+                <h2 id="maintenance-dialog-title">Update printer status</h2>
+                <button type="button" class="admin-close" id="maintenance-close">Close</button>
+            </div>
+            <p class="admin-note" id="maintenance-dialog-desc"></p>
+            <p class="admin-message" id="maintenance-message" role="status"></p>
+            <form id="maintenance-form">
+                <label for="maintenance-reason">Maintenance note (optional)
+                    <input type="text" id="maintenance-reason" name="reason"
+                           maxlength="160" placeholder="e.g., Nozzle clog, waiting on part">
+                </label>
+                <div class="maintenance-form-actions">
+                    <button type="submit" id="maintenance-submit">Confirm</button>
+                    <button type="button" class="admin-close" id="maintenance-cancel">Cancel</button>
+                </div>
+            </form>
         </dialog>
     </div>
 

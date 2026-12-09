@@ -206,43 +206,24 @@ function makeStateBadge(state, badgeLabel = STATE_META[state].label) {
     return badge;
 }
 
-function createPrinterCard(printer) {
-    const state = displayState(printer);
-    const name = printerName(printer);
-    const connection = printer.connection && typeof printer.connection === "object"
-        ? printer.connection
-        : null;
-    const badgeLabel = printer.online && connection && !printer.last_updated
-        ? "No report"
-        : STATE_META[state].label;
-    const card = document.createElement("article");
-    card.className = `camera-card printer-card is-${state}${printer.is_down ? " is-down" : ""}`;
-    card.dataset.printerCard = "";
-    card.dataset.state = state;
-    card.setAttribute("aria-label", `${name}: ${badgeLabel}`);
-
-    const header = document.createElement("div");
-    header.className = "camera-header";
-    const title = document.createElement("h2");
-    title.dir = "auto";
-    title.textContent = name;
-    title.title = name;
-    header.append(title, makeStateBadge(state, badgeLabel));
-
-    const snapshot = document.createElement("figure");
-    snapshot.className = "printer-snapshot";
-    snapshot.dataset.snapshotPrinter = String(printer.id);
-    const image = document.createElement("img");
-    image.src = "assets/cursed-benchy.jpg";
-    image.alt = "Placeholder: a cursed Benchy on a build plate, not a camera capture";
-    image.width = 640;
-    image.height = 360;
-    const caption = document.createElement("figcaption");
-    snapshot.append(image, caption);
-    card.append(header, snapshot);
-
+function buildPrinterDetails(printer, state, name, connection) {
     const details = document.createElement("div");
     details.className = "printer-status";
+
+    if (printer.is_down) {
+        const downNote = document.createElement("p");
+        downNote.className = "printer-note maintenance-note";
+        const downLabel = document.createElement("strong");
+        downLabel.textContent = "Marked Down";
+        downNote.append(downLabel);
+        const reason = textOrEmpty(printer.down_reason).trim();
+        if (reason) {
+            const detail = document.createElement("span");
+            detail.textContent = reason;
+            downNote.append(detail);
+        }
+        details.append(downNote);
+    }
 
     if (connection && connection.code !== "reporting") {
         const note = document.createElement("p");
@@ -267,9 +248,9 @@ function createPrinterCard(printer) {
         note.textContent = "Not reporting. Check power and network.";
         details.append(note);
     }
+
     if (state === "offline" || (connection && connection.code !== "reporting" && !printer.last_updated)) {
-        card.append(details);
-        return card;
+        return details;
     }
 
     const jobName = textOrEmpty(printer.job_name);
@@ -319,8 +300,138 @@ function createPrinterCard(printer) {
         details.append(slots);
     }
 
-    card.append(details);
+    return details;
+}
+
+function makeCardActions(printer) {
+    const actions = document.createElement("div");
+    actions.className = "printer-card-actions";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "card-maintenance-btn";
+    button.dataset.maintenancePrinter = String(printer.id);
+    button.textContent = printer.is_down ? "Mark Active" : "Mark Down";
+    actions.append(button);
+    return actions;
+}
+
+function createPrinterCard(printer) {
+    const state = displayState(printer);
+    const name = printerName(printer);
+    const connection = printer.connection && typeof printer.connection === "object"
+        ? printer.connection
+        : null;
+    const badgeLabel = printer.online && connection && !printer.last_updated
+        ? "No report"
+        : STATE_META[state].label;
+    const card = document.createElement("article");
+    card.className = `camera-card printer-card is-${state}${printer.is_down ? " is-down" : ""}`;
+    card.dataset.printerCard = "";
+    card.dataset.printerId = String(printer.id);
+    card.dataset.state = state;
+    card.setAttribute("aria-label", `${name}: ${badgeLabel}`);
+
+    const header = document.createElement("div");
+    header.className = "camera-header";
+    const title = document.createElement("h2");
+    title.dir = "auto";
+    title.textContent = name;
+    title.title = name;
+    header.append(title, makeStateBadge(state, badgeLabel));
+
+    const snapshot = document.createElement("figure");
+    snapshot.className = "printer-snapshot";
+    snapshot.dataset.snapshotPrinter = String(printer.id);
+    const image = document.createElement("img");
+    image.src = "assets/cursed-benchy.jpg";
+    image.alt = "Placeholder: a cursed Benchy on a build plate, not a camera capture";
+    image.width = 640;
+    image.height = 360;
+    const caption = document.createElement("figcaption");
+    snapshot.append(image, caption);
+
+    const details = buildPrinterDetails(printer, state, name, connection);
+    const actions = makeCardActions(printer);
+    card.append(header, snapshot, details, actions);
     return card;
+}
+
+function patchPrinterCard(card, printer) {
+    const state = displayState(printer);
+    const name = printerName(printer);
+    const connection = printer.connection && typeof printer.connection === "object"
+        ? printer.connection
+        : null;
+    const badgeLabel = printer.online && connection && !printer.last_updated
+        ? "No report"
+        : STATE_META[state].label;
+
+    card.className = `camera-card printer-card is-${state}${printer.is_down ? " is-down" : ""}`;
+    card.dataset.state = state;
+    card.setAttribute("aria-label", `${name}: ${badgeLabel}`);
+
+    const header = card.querySelector(".camera-header");
+    if (header) {
+        const title = header.querySelector("h2");
+        if (title) {
+            title.textContent = name;
+            title.title = name;
+        }
+        const existingBadge = header.querySelector(".state-badge");
+        const nextBadge = makeStateBadge(state, badgeLabel);
+        if (existingBadge) {
+            existingBadge.replaceWith(nextBadge);
+        } else {
+            header.append(nextBadge);
+        }
+    }
+
+    const existingDetails = card.querySelector(".printer-status");
+    const nextDetails = buildPrinterDetails(printer, state, name, connection);
+    if (existingDetails) {
+        existingDetails.replaceWith(nextDetails);
+    } else {
+        card.append(nextDetails);
+    }
+
+    const btn = card.querySelector(".card-maintenance-btn");
+    if (btn) {
+        btn.dataset.maintenancePrinter = String(printer.id);
+        btn.textContent = printer.is_down ? "Mark Active" : "Mark Down";
+    }
+}
+
+function renderPrintersGrid(printers) {
+    const grid = document.getElementById("printers-grid");
+    const existingById = new Map();
+    for (const node of Array.from(grid.children)) {
+        if (node.dataset && node.dataset.printerId) {
+            existingById.set(node.dataset.printerId, node);
+        } else {
+            node.remove();
+        }
+    }
+    const desiredIds = new Set();
+    printers.forEach((printer, index) => {
+        const idKey = String(printer.id);
+        desiredIds.add(idKey);
+        let card = existingById.get(idKey);
+        if (card) {
+            patchPrinterCard(card, printer);
+        } else {
+            card = createPrinterCard(printer);
+        }
+        const currentAtPosition = grid.children[index];
+        if (currentAtPosition !== card) {
+            grid.insertBefore(card, currentAtPosition || null);
+        }
+    });
+    for (const [idKey, node] of existingById.entries()) {
+        if (!desiredIds.has(idKey)) {
+            node.remove();
+        }
+    }
+    grid.setAttribute("aria-busy", "false");
 }
 
 function renderGridMessage(text) {
@@ -458,22 +569,30 @@ function renderFreshness() {
     }
 }
 
-async function refreshFarmSummary() {
-    try {
-        const summary = await fetchJson(FARM_SUMMARY_URL);
-        const target = document.getElementById("farm-finishing");
-        const items = Array.isArray(summary.finishing_next_hour)
-            ? summary.finishing_next_hour
-            : [];
-        target.textContent = items.length
-            ? `Finishing within 1 hour: ${items.map((item) =>
-                `${item.name} (${item.remaining_minutes} min)`
-            ).join(", ")}`
-            : "No printers finishing within 1 hour";
-    } catch {
-        document.getElementById("farm-finishing").textContent =
-            "Finishing list unavailable";
+function updateFinishingSummary(printers) {
+    const target = document.getElementById("farm-finishing");
+    if (!target) {
+        return;
     }
+    const items = printers
+        .filter((printer) => {
+            if (printer.is_down) {
+                return false;
+            }
+            const state = displayState(printer);
+            const remaining = toFiniteNumber(printer.remaining_mins);
+            return (state === "printing" || state === "paused") && Number.isFinite(remaining) && remaining > 0 && remaining <= 60;
+        })
+        .map((printer) => ({
+            name: printerName(printer),
+            remaining_minutes: Math.round(toFiniteNumber(printer.remaining_mins)),
+        }))
+        .sort((a, b) => a.remaining_minutes - b.remaining_minutes || a.name.localeCompare(b.name));
+    target.textContent = items.length
+        ? `Finishing within 1 hour: ${items.map((item) =>
+            `${item.name} (${item.remaining_minutes} min)`
+        ).join(", ")}`
+        : "No printers finishing within 1 hour";
 }
 
 async function refreshStatus() {
@@ -494,10 +613,7 @@ async function refreshStatus() {
         lastFailure = "";
         updateHistoryPrinterOptions(printers);
         if (printers.length) {
-            document.getElementById("printers-grid").replaceChildren(
-                ...printers.map(createPrinterCard)
-            );
-            document.getElementById("printers-grid").setAttribute("aria-busy", "false");
+            renderPrintersGrid(printers);
         } else {
             renderGridMessage(
                 "No printers are configured. Add printers on the dashboard host " +
@@ -510,7 +626,7 @@ async function refreshStatus() {
             window.CameraSnapshots.sync(printers);
         }
         updateSummary(printers);
-        refreshFarmSummary();
+        updateFinishingSummary(printers);
         if (window.clueSounds) {
             window.clueSounds.notify(printers, displayState);
         }
@@ -1194,6 +1310,31 @@ function renderSchedule(data) {
         scheduleCell(row, item.blocked_reason);
     });
     document.getElementById("schedule-no-backlog").hidden = data.backlog.length > 0;
+
+    const syncBanner = document.getElementById("schedule-sync-health");
+    if (syncBanner && data.sync_health && typeof data.sync_health === "object") {
+        const parts = [];
+        let hasError = false;
+        for (const [label, bucket] of [
+            ["Drive catalog", data.sync_health.drive],
+            ["Asana tasks", data.sync_health.asana],
+        ]) {
+            if (!bucket || !bucket.configured) {
+                continue;
+            }
+            if (bucket.last_error) {
+                hasError = true;
+                parts.push(`${label}: sync error (${bucket.last_error})`);
+            } else if (bucket.last_synced_at) {
+                parts.push(`${label}: synced ${formatScheduleTime(bucket.last_synced_at)}`);
+            } else {
+                parts.push(`${label}: waiting for first sync`);
+            }
+        }
+        syncBanner.hidden = parts.length === 0;
+        syncBanner.dataset.state = hasError ? "error" : "ok";
+        syncBanner.textContent = parts.join(" · ");
+    }
 }
 
 async function loadSchedule() {
@@ -1306,6 +1447,18 @@ function loadLayoutPreference() {
 for (const button of document.querySelectorAll(".layout-btn")) {
     button.addEventListener("click", () => applyLayout(button.dataset.layout));
 }
+document.getElementById("printers-grid").addEventListener("click", (event) => {
+    const btn = event.target.closest(".card-maintenance-btn");
+    if (!btn || !window.clueAdmin) {
+        return;
+    }
+    const id = Number(btn.dataset.maintenancePrinter);
+    const printer = lastPrinters.find((item) => item.id === id);
+    if (printer) {
+        window.clueAdmin.openMaintenanceModal(printer);
+    }
+});
+window.clueDashboard = { refreshStatus, loadSchedule };
 document.getElementById("status-retry").addEventListener("click", refreshStatus);
 document.getElementById("live-tab").addEventListener("click", () => setDashboardView("live"));
 document.getElementById("history-tab").addEventListener("click", () => setDashboardView("history"));

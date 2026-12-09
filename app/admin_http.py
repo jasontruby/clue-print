@@ -1,9 +1,10 @@
 """Password-only local admin HTTP routes.
 
-These routes do not change printer configuration or start hardware.
-Camera enablement still requires a valid admin session, a boolean
-requested state, and a runtime compliance check that currently refuses
-the hardware operation.
+These routes do not change printer hardware configuration or send MQTT commands.
+Authenticated admins may change the local admin password and track internal
+printer Down/Active maintenance status in the local SQLite database.
+Camera enablement still requires a valid admin session, a boolean requested
+state, and a runtime compliance check that currently refuses hardware execution.
 """
 
 from flask import jsonify, request
@@ -18,6 +19,7 @@ from app.admin_auth import (
     password_is_default,
     session_valid,
 )
+from app.status_serializer import sanitize_printer_status
 
 COOKIE_NAME = "clue_admin"
 
@@ -83,7 +85,7 @@ def _clear_session_cookie(response):
     return response
 
 
-def register_admin_routes(app):
+def register_admin_routes(app, status_module=None):
     @app.get("/api/admin/session")
     def admin_session():
         token = _token()
@@ -148,3 +150,77 @@ def register_admin_routes(app):
         except AdminAuthError as error:
             return _error(error)
         return jsonify({"error": "Camera request was not executed", "executed": False}), 403
+
+    @app.get("/api/admin/printers/maintenance")
+    def admin_list_maintenance():
+        if not session_valid(_token()):
+            return jsonify({"error": "Admin permission is required"}), 401
+        store = getattr(status_module, "maintenance_store", None)
+        if store is None:
+            return jsonify({"error": "Maintenance storage is unavailable"}), 503
+        printers = getattr(status_module, "printer_configs", [])
+        state_map = store.snapshot()
+        items = []
+        for printer in printers:
+            safe = sanitize_printer_status(
+                {"id": printer["id"], "name": printer["name"], "model": printer["model"]},
+                secrets=(printer.get("access_code", ""), printer.get("serial", "")),
+            )
+            entry = state_map.get(printer["id"], {})
+            items.append({
+                "id": safe["id"],
+                "name": safe["name"],
+                "model": safe["model"],
+                "is_down": bool(entry.get("is_down", False)),
+                "reason": entry.get("reason", ""),
+                "updated_at": entry.get("updated_at"),
+                "updated_by": entry.get("updated_by"),
+            })
+        return jsonify({
+            "printers": items,
+            "log": store.recent_log(limit=25),
+        })
+
+    @app.post("/api/admin/printers/<int:printer_id>/maintenance")
+    def admin_set_maintenance(printer_id):
+        denied = _mutation_guard()
+        if denied:
+            return denied
+        if not session_valid(_token()):
+            return jsonify({"error": "Admin permission is required"}), 401
+        store = getattr(status_module, "maintenance_store", None)
+        if store is None:
+            return jsonify({"error": "Maintenance storage is unavailable"}), 503
+        printers = getattr(status_module, "printer_configs", [])
+        printer = next((item for item in printers if item["id"] == printer_id), None)
+        if printer is None:
+            return jsonify({"error": "Printer not found"}), 404
+        try:
+            body = _json_body()
+            is_down = body.get("is_down")
+            reason = body.get("reason", "")
+            record = store.set_status(
+                printer_id, is_down, reason=reason, source="web_admin"
+            )
+        except AdminAuthError as error:
+            return _error(error)
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        except OSError:
+            return jsonify({"error": "Maintenance storage is unavailable"}), 503
+        return jsonify(record)
+
+    @app.get("/api/admin/printers/maintenance/log")
+    def admin_maintenance_log():
+        if not session_valid(_token()):
+            return jsonify({"error": "Admin permission is required"}), 401
+        store = getattr(status_module, "maintenance_store", None)
+        if store is None:
+            return jsonify({"error": "Maintenance storage is unavailable"}), 503
+        raw_limit = request.args.get("limit", "50")
+        raw_printer = request.args.get("printer_id")
+        try:
+            entries = store.recent_log(limit=raw_limit, printer_id=raw_printer)
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        return jsonify({"items": entries})

@@ -1365,14 +1365,19 @@ checkbox that toggles the low-CPU 30 FPS particle ring background
 the browser, pauses when the tab is hidden, and renders statically
 when reduced motion is requested.
 
-Admin sign-in. The footer Admin button opens a password-only
-dialog. There is no user name field. Signing in lets an operator
-change the local admin password, and that change requires the
-previous password. The dialog cannot start, pause, stop, or
-change a printer, and it cannot turn camera hardware on. If the
-password is still the default, the dialog says so without
-showing the password. Change it before leaving the screen
-unattended. See LOCAL ADMIN PASSWORD below.
+Admin sign-in and maintenance tracking. The footer Admin button
+opens a password-only dialog. There is no user name field. Signing
+in lets an operator track internal printer Down/Active maintenance
+status (with optional short notes and an audit log) and change the
+local admin password. While signed in, each printer card also shows
+an inline Mark Down / Mark Active button. Marking a printer Down
+dims its card, displays its maintenance note, and excludes it from
+active farm counts and Schedule capacity estimates. This sign-in
+cannot start, pause, stop, or change printer hardware, and it
+cannot turn camera hardware on. If the password is still the
+default, the dialog says so without showing the password. Change
+it before leaving the screen unattended. See LOCAL ADMIN PASSWORD
+below.
 
 Printer cards and states. Each card displays the printer
 name and a state badge that pairs a symbol with a text label.
@@ -1691,6 +1696,17 @@ shell history:
 The same change is available from the Admin button after
 signing in. That form also requires the previous password.
 
+Track printer Down/Active maintenance status from the console
+(runs `app.maintenance_store` inside the running container,
+invoked from the dashboard host). Changes are saved to the
+internal SQLite maintenance database and appear on the dashboard
+and Schedule view immediately without restarting the container:
+
+     docker compose exec -T clue-print python3 -m app.maintenance_store list
+     docker compose exec -T clue-print python3 -m app.maintenance_store set-down 1 --reason "Nozzle clog"
+     docker compose exec -T clue-print python3 -m app.maintenance_store set-active 1 --reason "Replaced nozzle"
+     docker compose exec -T clue-print python3 -m app.maintenance_store log --limit 20
+
 Manually upload a history CSV to Google Drive (dashboard
 host only, using a separate host Python virtual environment
 with `scripts/requirements-drive.txt` installed). Per
@@ -1833,6 +1849,15 @@ hash.
 - `POST /api/admin/password`: changes the password. Requires a
   current sign-in plus JSON `previous_password` and
   `new_password`.
+- `GET /api/admin/printers/maintenance`: returns configured
+  printers with internal Down/Active status, reason, and recent
+  maintenance log entries (requires admin sign-in).
+- `POST /api/admin/printers/<printer_id>/maintenance`: marks a
+  printer Down or Active in the local SQLite maintenance database
+  with JSON `is_down` (true/false) and optional `reason` (max 160
+  chars). Requires admin sign-in and `X-Admin-Request: 1`.
+- `GET /api/admin/printers/maintenance/log`: returns recent
+  maintenance audit log entries (requires admin sign-in).
 - `POST /api/admin/services/camera`: checks admin permission
   and that `enabled` is true or false, then refuses to start
   camera hardware.
@@ -1851,8 +1876,18 @@ by the Python code and their defaults:
   (OPS-01); `0` also means no cap, and a positive number refuses
   to start with more printers than that.
 - `HISTORY_DB_PATH` (default `/app/data/history.sqlite3`):
-  SQLite database path inside the container, backed by the
-  `history-data` Docker volume.
+  SQLite database path inside the container for print runs,
+  events, and telemetry samples, backed by the `history-data`
+  Docker volume.
+- `MAINTENANCE_DB_PATH` (default `/app/data/maintenance.sqlite3`):
+  SQLite database storing internal printer Down/Active status and
+  maintenance audit log (sole source of truth for Down tracking).
+- `STAGE2_DB_PATH` (default `/app/data/stage2_cache.sqlite3`):
+  SQLite cache for read-only Drive Print DB and Asana plate tasks.
+- `PHOTO_DB_PATH` (default `/app/data/completion_photos.sqlite3`):
+  SQLite database storing bounded 640x360 completion photos when
+  `ENABLE_CAMERA_SNAPSHOTS=true`, keeping `history.sqlite3`
+  backups small and lock-free.
 - `ADMIN_AUTH_PATH` (default `/app/data/admin_password.json`):
   salted admin password hash on the same volume. Leave it unset
   in normal operation. Do not point it at a Git-tracked file.
@@ -1865,10 +1900,6 @@ by the Python code and their defaults:
 - `HISTORY_SAMPLE_RETENTION_DAYS` (default `90`): days to keep
   detailed telemetry samples before automatic cleanup
   (minimum `1`).
-- `ACTIVE_DOWN_SHEET_ID` (default unset): read-only Google Sheet
-  spreadsheet ID for Active/Down status polling every 5 minutes.
-- `ACTIVE_DOWN_SHEET_RANGE` (default `Active Down!A:Z`): sheet
-  tab and range used for Active/Down status.
 - `DRIVE_PRINT_DB_SHEET_ID` (default unset): read-only Google
   Sheet spreadsheet ID for the Drive Print DB cache.
 - `DRIVE_PRINT_DB_RANGE` (default `Print DB!A:Z`): sheet tab and
@@ -1976,7 +2007,11 @@ LOCAL ADMIN PASSWORD and cannot change printers:
   to finish within the next hour.
 - `GET /api/schedule`: returns a read-only estimate from cached
   Asana tasks, the Drive print catalog, configured printers, and
-  live MQTT state (`days` 1–14, default 7).
+  live MQTT state (`days` 1–14, default 7), excluding printers
+  marked Down in the internal maintenance database and including
+  `sync_health` for Drive/Asana ingestion.
+- `GET /api/status/sync/health`: returns Drive Print DB and Asana
+  read-only sync timestamps, counts, and last error codes.
 - `GET /api/status/history/health`: returns history writer
   availability, queue size, last recorded/cleanup times, and
   retention days; returns HTTP 503 when unavailable (no query
