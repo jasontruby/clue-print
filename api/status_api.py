@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+from pathlib import Path
 import signal
 import sqlite3
 import ssl
@@ -14,7 +15,7 @@ from threading import RLock, Thread
 import time
 
 import paho.mqtt.client as mqtt
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, jsonify, request, send_from_directory
 from waitress import serve
 
 from app.admin_http import register_admin_routes
@@ -34,7 +35,8 @@ from app.status_serializer import sanitize_printer_status
 app = Flask(__name__)
 logger = logging.getLogger("flask.app")
 
-CONFIG_FILE = "/app/config/printers.json"
+CONFIG_FILE = os.environ.get("PRINTERS_CONFIG_PATH", "/app/config/printers.json")
+WEB_ROOT = Path(__file__).resolve().parents[1] / "www"
 SERVER_HOST = "127.0.0.1"
 SERVER_PORT = 5001
 SERVER_THREADS = 8
@@ -57,6 +59,58 @@ _self_module = sys.modules[__name__]
 register_admin_routes(app, _self_module)
 register_history_routes(app, _self_module)
 register_farm_routes(app, _self_module)
+
+
+def _serve_local_web_enabled():
+    """Enable built-in static UI + nginx-equivalent blocks for zero-Docker local runs."""
+    return os.environ.get("CLUE_PRINT_SERVE_WEB", "").strip().lower() in (
+        "1", "true", "yes",
+    )
+
+
+@app.before_request
+def _local_web_guard_and_static():
+    if not _serve_local_web_enabled():
+        return None
+    path = request.path
+    if path in ("/settings.html", "/setup.html"):
+        return ("Not Found", 404)
+    if (
+        path == "/api/"
+        or path == "/api/frame.jpeg"
+        or path == "/api/status/reconnect"
+        or path.startswith("/api/config/")
+        or path.startswith("/api/status/mqtt-test")
+        or path.startswith("/api/streams")
+    ):
+        return ("Forbidden", 403)
+    if (
+        path.startswith("/api/status/")
+        or path.startswith("/api/printers")
+        or path.startswith("/api/farm/")
+        or path == "/api/schedule"
+    ):
+        if request.method not in ("GET", "HEAD"):
+            return ("Method Not Allowed", 405)
+        return None
+    if path.startswith("/api/"):
+        return None
+    if request.method not in ("GET", "HEAD"):
+        return ("Method Not Allowed", 405)
+    web_root_resolved = WEB_ROOT.resolve()
+    rel = path.lstrip("/")
+    if rel:
+        candidate = (web_root_resolved / rel).resolve()
+        if candidate.is_relative_to(web_root_resolved) and candidate.is_file():
+            response = send_from_directory(web_root_resolved, rel)
+            if candidate.suffix.lower() == ".html":
+                response.headers["Cache-Control"] = "no-cache"
+            else:
+                response.headers["Cache-Control"] = "public, max-age=604800"
+            return response
+    response = send_from_directory(web_root_resolved, "index.html")
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 def max_printers_limit():
@@ -671,10 +725,11 @@ def main():
         ).start()
         if snapshot_worker is not None:
             snapshot_worker.start()
+        listen_port = int(os.environ.get("CLUE_PRINT_PORT", str(SERVER_PORT)))
         serve(
             app,
             host=SERVER_HOST,
-            port=SERVER_PORT,
+            port=listen_port,
             threads=SERVER_THREADS,
             ident=None,
             expose_tracebacks=False,

@@ -9,8 +9,6 @@ import time
 import warnings
 from urllib.parse import quote
 
-from PIL import Image, ImageOps, UnidentifiedImageError
-
 SNAPSHOT_SIZE = (640, 360)
 MAX_JPEG_BYTES = 2 * 1024 * 1024
 MAX_IMAGE_PIXELS = 4096 * 4096
@@ -34,6 +32,8 @@ def validate_jpeg(data):
 
 def normalize_snapshot(data):
     """Letterbox every camera image to one exact size; reject oversized inputs."""
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
     validate_jpeg(data)
     try:
         with warnings.catch_warnings():

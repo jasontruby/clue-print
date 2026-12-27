@@ -566,3 +566,26 @@ def test_status_printers_supports_etag_and_304_not_modified(monkeypatch):
     assert updated.status_code == 200
     assert updated.headers.get("ETag") != etag
     assert updated.get_json()[0]["state"] == "printing"
+
+
+def test_local_web_mode_serves_dashboard_and_blocks_sec_paths(monkeypatch):
+    from scripts.security_audit import BLOCKED_PATHS
+
+    monkeypatch.setenv("CLUE_PRINT_SERVE_WEB", "1")
+    client = status_api.app.test_client()
+
+    index_resp = client.get("/")
+    assert index_resp.status_code == 200
+    assert b"text/html" in index_resp.content_type.encode("utf-8")
+    assert index_resp.headers.get("Cache-Control") == "no-cache"
+
+    js_resp = client.get("/app.js")
+    assert js_resp.status_code == 200
+
+    for blocked in BLOCKED_PATHS:
+        resp = client.get(blocked)
+        assert resp.status_code in (403, 404), f"{blocked} returned {resp.status_code}"
+
+    assert client.post("/api/status/printers").status_code == 405
+    assert client.post("/api/schedule").status_code == 405
+    assert client.post("/api/farm/summary").status_code == 405

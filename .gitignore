@@ -8,6 +8,7 @@ service-account*.json
 .env
 .env.*
 history-backups/
+data/
 *.sqlite3*
 
 # Python
