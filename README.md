@@ -1,6 +1,6 @@
 # Clue-Print — Read-Only Bambu Farm Monitor
 
-Clue-Print is a hardened, read-only status, schedule, and history dashboard for Bambu Lab 3D printer fleets. It runs in Docker on a Windows host (such as the dedicated **Beelink MINI S12**) or a **64-bit Raspberry Pi**.
+Clue-Print is a hardened, read-only status, schedule, and history dashboard for Bambu Lab 3D printer fleets. It runs in Docker (`linux/amd64`) on a Windows host (such as the dedicated **Beelink MINI S12**) or `x86_64` Linux, or directly on Windows with zero Docker using `uv` and Python.
 
 > **Read-only by design:** The dashboard cannot start, pause, stop, or modify printer jobs or hardware settings. All printer credentials stay in a private host file (`config/printers.json`) mounted read-only into the dashboard container.
 
@@ -298,36 +298,31 @@ Clue-Print is tuned to run 24/7 with minimal CPU, RAM, and disk maintenance:
 
 ---
 
-## 8. Raspberry Pi Installation (64-bit ARM)
+## 8. Fast Local Mode & Development (Zero-Docker / `uv`)
 
-Multi-architecture images (`linux/amd64`, `linux/arm64`, `linux/arm/v7`) are published to `ghcr.io/jasontruby/clue-print:latest` on version tags (`v*`). Recommended hardware: **Raspberry Pi 4 / 400 / CM4 / Pi 5 / 500 / CM5 with 4 GB+ RAM** running **Raspberry Pi OS Lite (64-bit)** on wired Ethernet (ARMv6 boards and 512 MB / 1 GB boards are not supported for full fleets).
+For rapid iteration or machines without Docker Desktop, Clue-Print runs natively on `127.0.0.1` using a lean **4-package** Python environment (`Flask`, `paho-mqtt`, `waitress`, and lazy-loaded `Pillow`) with zero Google SDK dependencies (`app/stage2_sync.py` uses pure Python stdlib for RS256 OAuth2 JWT signing and Sheets REST calls). Built-in loopback guards enforce the same `SEC-03`/`SEC-04` route blocks as Nginx.
 
-1. Flash **Raspberry Pi OS Lite (64-bit)** with [Raspberry Pi Imager](https://www.raspberrypi.com/software/), enable SSH, boot, and update:
-   ```bash
-   sudo apt update && sudo apt full-upgrade -y && sudo reboot
+1. **Create `.venv` and install dependencies** (takes ~1 second with `uv`):
+   ```powershell
+   uv venv --python 3.12 .venv
+   uv pip install --python .venv\Scripts\python.exe -r api/requirements.txt pytest
    ```
-2. Install Docker Engine & Compose using [Docker's official Debian repository](https://docs.docker.com/engine/install/debian/) (`docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`) and `git`.
-3. Clone and configure printers:
-   ```bash
-   git clone https://github.com/jasontruby/clue-print.git ~/clue-print
-   cd ~/clue-print
-   # Option A (local browser/SSH tunnel to 127.0.0.1:8081):
-   sudo docker run --rm -it -p 127.0.0.1:8081:8081 -v "$PWD/config:/app/config" \
-     --cap-drop=ALL --security-opt=no-new-privileges:true \
-     ghcr.io/jasontruby/clue-print:latest \
-     python3 -m app.setup_wizard --config /app/config/printers.json --port 8081 --allow-docker-publish
-   # Option B (terminal editor):
-   # cp config/printers.example.json config/printers.json && nano config/printers.json
-   chmod 600 config/printers.json
+2. **Run with simulated demo printers** (uses `config/printers.example.json`, stores SQLite databases in ignored `./data/`):
+   ```powershell
+   .\scripts\run-local.ps1 -Demo
    ```
-4. Pull and start:
-   ```bash
-   sudo docker compose pull
-   sudo docker compose up -d
-   sudo docker compose ps
-   curl -fsS http://127.0.0.1:8080/api/status/history/health
+   Open `http://127.0.0.1:8080/`.
+3. **Configure real printers & run locally** (auto-uses `.venv` when Docker is absent, or pass `-Local`):
+   ```powershell
+   .\scripts\run-setup-wizard.ps1 -Local
+   .\scripts\run-local.ps1
    ```
-   *(If GHCR is private, run `sudo docker login ghcr.io --username <github-username>` first with a `read:packages` token. To build from source on the Pi instead of pulling, use `sudo docker compose up -d --build`.)*
+4. **Run static checks, Python tests, and Node UI tests:**
+   ```powershell
+   .venv\Scripts\python.exe scripts\check_readonly_mqtt.py
+   .venv\Scripts\python.exe -m pytest tests\ -m "not e2e" -v
+   node --test tests\test_printer_cards.cjs tests\test_snapshots_ui.cjs
+   ```
 
 ---
 
@@ -345,7 +340,7 @@ docker compose exec -T clue-print python3 -m app.history_store backup "/app/data
 docker compose cp "clue-print:/app/data/backups/history-$stamp.sqlite3" ".\history-backups\"
 ```
 
-Raspberry Pi / Linux:
+Linux (`x86_64`):
 
 ```bash
 cd ~/clue-print && mkdir -p history-backups
@@ -386,7 +381,7 @@ Supported flags: `--kind {runs,events}` (required), `--folder-id`, `--credential
 
 ## 10. Operator CLI Reference
 
-Run from `C:\clue-print` (prefix with `sudo` on Raspberry Pi where needed):
+Run from `C:\clue-print` (prefix with `sudo` on Linux where needed):
 
 - **Launch localhost Guided Setup Wizard (Windows):**
   ```powershell
@@ -498,7 +493,7 @@ See [docs/AGENT_TASKS.md](docs/AGENT_TASKS.md) for client setup commands and tes
 
 ## 13. Security Gates, Testing & Releases (Maintainers)
 
-Four GitHub Actions gates guard `main` (see [CONSTRAINTS.md](CONSTRAINTS.md)):
+The container image targets `linux/amd64` exclusively (no ARM/QEMU emulation), uses a single `--no-install-recommends` runtime layer with ephemeral `python3-pip` purged after wheel installation, and bundles only **4 runtime Python packages** (`Flask`, `paho-mqtt`, `waitress`, and lazy-loaded `Pillow`; Stage 2 Google Sheets sync uses stdlib RS256/REST with zero Google SDK bloat). Three GitHub Actions gates guard `main` (see [CONSTRAINTS.md](CONSTRAINTS.md)):
 
 1. **Gate 1 (`static-constraints`):** `python3 scripts/check_readonly_mqtt.py` (`SEC-01` — at most 1 `.publish()` in `app/mqtt_pushall.py`), `SEC-02`/`SEC-03`/`SEC-04`/`OPS-01`/`NET-01` checks, non-root `USER`, `cap_drop: [ALL]`, Waitress `127.0.0.1` bind.
 2. **Gate 2 (`unit-and-integration`):**
@@ -507,9 +502,8 @@ Four GitHub Actions gates guard `main` (see [CONSTRAINTS.md](CONSTRAINTS.md)):
    node --test tests/test_printer_cards.cjs tests/test_snapshots_ui.cjs
    ```
 3. **Gate 3 (`container-audit-e2e`):** Boots hardened container with `config/printers.example.json`, verifies non-root UID, runs `python3 scripts/security_audit.py` (blocked routes, port 1984 closed, zero canary leaks across API + `docker logs` + supervisor/nginx child logs), and runs 1080p Playwright smoke test (`tests/test_ui_kiosk.py`).
-4. **Gate 4 (`arm-image-build`):** Verifies `linux/arm64` and `linux/arm/v7` image builds.
 
-### Cutting a Multi-Arch GHCR Release
+### Cutting a GHCR Release (`linux/amd64`)
 
 ```bash
 git fetch origin --tags

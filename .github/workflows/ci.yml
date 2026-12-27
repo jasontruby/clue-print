@@ -208,6 +208,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: api/requirements.txt
 
       - name: Install test dependencies
         run: pip install pytest -r api/requirements.txt
@@ -276,24 +278,3 @@ jobs:
         run: |
           docker compose down
           rm -f config/printers.json
-
-  arm-image-build:
-    name: Gate 4 - ARM64 & ARMv7 Image Build
-    needs: unit-and-integration
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build ARM images without publishing
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/arm64,linux/arm/v7
-          tags: clue-print:ci
-          outputs: type=oci,dest=/tmp/clue-print-arm.tar

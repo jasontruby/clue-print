@@ -237,7 +237,7 @@ def test_security_audit_child_log_shell_command_handles_present_and_missing_glob
     (tmp_path / "empty.log").write_text("", encoding="utf-8")
 
     present = subprocess.run(
-        ["sh", "-c", security_audit._child_log_shell_command(f"{tmp_path}/*.log")],
+        ["sh", "-c", security_audit._child_log_shell_command(f"{tmp_path.as_posix()}/*.log")],
         capture_output=True,
         text=True,
         check=False,
@@ -249,7 +249,7 @@ def test_security_audit_child_log_shell_command_handles_present_and_missing_glob
         [
             "sh",
             "-c",
-            security_audit._child_log_shell_command(f"{tmp_path}/missing/*.log"),
+            security_audit._child_log_shell_command(f"{tmp_path.as_posix()}/missing/*.log"),
         ],
         capture_output=True,
         text=True,
