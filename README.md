@@ -24,6 +24,19 @@ Read-only MCP connector tools for AI agents:
 
 ---
 
+## Quick Install on Fresh Windows 11 (Recommended)
+
+Download and run the standalone Windows 11 bootstrap script from the **latest GitHub Release** in an **elevated PowerShell** (Run as Administrator). It installs/updates **Git**, **WSL 2 + Docker Desktop** (and/or **`uv` + Python 3.12** for zero-Docker local mode), clones `main` to `C:\clue-print`, disables AC sleep/hibernate (`OPS-04`), and runs the pre-flight check:
+
+```powershell
+Invoke-WebRequest -Uri "https://github.com/jasontruby/clue-print/releases/latest/download/bootstrap-win11.ps1" -OutFile "$env:TEMP\bootstrap-win11.ps1"
+& "$env:TEMP\bootstrap-win11.ps1" -ApplyBeelinkWslCap
+```
+
+Pass `-Mode Local` for a lightweight zero-Docker install, or `-Mode Both` to set up both. *(Prefer manual steps? Continue with Section 1 below.)*
+
+---
+
 ## 1. Prerequisites
 
 Before starting on the Windows Beelink (or another Windows Docker host), confirm:
