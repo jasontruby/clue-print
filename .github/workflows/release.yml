@@ -48,6 +48,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - name: Create GitHub Release with auto-generated notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -55,11 +57,12 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; skipping."
+            echo "Release $TAG already exists; uploading bootstrap asset."
+            gh release upload "$TAG" scripts/bootstrap-win11.ps1 --repo "$REPO" --clobber
             exit 0
           fi
-          gh release create "$TAG" \
+          gh release create "$TAG" scripts/bootstrap-win11.ps1 \
             --repo "$REPO" \
             --title "$TAG" \
             --generate-notes \
-            --notes "Published container image (\`linux/amd64\`): \`ghcr.io/${REPO}:${TAG}\` and \`ghcr.io/${REPO}:latest\`."
+            --notes "Published container image (\`linux/amd64\`): \`ghcr.io/${REPO}:${TAG}\` and \`ghcr.io/${REPO}:latest\`. Includes standalone Windows 11 bootstrap script \`bootstrap-win11.ps1\`."
